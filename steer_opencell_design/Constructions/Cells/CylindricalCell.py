@@ -8,12 +8,13 @@ from steer_opencell_design.Constructions.ElectrodeAssemblies.JellyRolls import W
 from steer_opencell_design.Materials.Electrolytes import Electrolyte
 from steer_opencell_design.Constructions.Cells.Base import _Cell
 from steer_opencell_design.Utils.Constants import DIMENSION_FIT_TOLERANCE_M
+from steer_opencell_design.Utils.Validation import fit_diagnostic
 
 from steer_core.Decorators.General import calculate_all_properties
 from steer_core.Constants.Units import *
 from steer_core.Mixins.Propagation import propagating_setter
 
-from typing import Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 import warnings
 import plotly.graph_objects as go
 
@@ -188,6 +189,36 @@ class CylindricalCell(_Cell):
                 "Please ensure compatibility."
             )
 
+    def _fit_diagnostics(self) -> List[Dict[str, Any]]:
+        """The jelly roll against the can's internal height and radius.
+
+        The same comparisons, and the same 2 mm ``DIMENSION_FIT_TOLERANCE_M``,
+        as the ``UserWarning`` from ``_validate_assembly_height_fit`` and
+        ``_validate_assembly_radius_fit`` (a roll and can that are equal up to
+        floating-point rounding, as in the NMC811 reference cell, fit). Unlike
+        the warning, a diagnostic is structured and is also reported for an
+        overlap within the tolerance.
+        """
+        assembly = self._reference_electrode_assembly
+        encapsulation = self._encapsulation
+        diagnostics = [
+            fit_diagnostic(
+                "assembly_height_exceeds_can",
+                "reference_electrode_assembly",
+                "height",
+                assembly._total_height * M_TO_MM,
+                encapsulation._internal_height * M_TO_MM,
+            ),
+            fit_diagnostic(
+                "assembly_radius_exceeds_can",
+                "reference_electrode_assembly",
+                "radius",
+                assembly._radius * M_TO_MM,
+                encapsulation._canister._inner_radius * M_TO_MM,
+            ),
+        ]
+        return [diagnostic for diagnostic in diagnostics if diagnostic is not None]
+
     def _validate_assembly_encapsulation_fit(
         self, 
         assembly: WoundJellyRoll, 
@@ -232,6 +263,31 @@ class CylindricalCell(_Cell):
         self.reference_electrode_assembly = self._reference_electrode_assembly
         return self
     
+    def _container_reference(self) -> None:
+        """Nothing beyond the canister: a sweep fills it (no clearance)."""
+        return None
+
+    def fit_assemblies_to_container(self, reference: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
+        """Resize the jelly roll to the canister, keeping the canister.
+
+        The roll's radius is set to the canister's inner radius less the radial
+        clearance in ``reference`` (``{"radius": mm}``; none given: no
+        clearance, as ``fit_assembly_radius_to_canister``), which re-solves
+        the electrode length with the roll's ``radius`` setter. A roll already
+        at that radius is left as it is. The height (the electrode width) is a
+        design choice and is not changed. The solver stops within its own
+        tolerance, so the roll can end a few micrometres larger than the
+        target; the cell's ``geometry_diagnostics`` report any overlap with the
+        canister.
+        """
+        cavity = self._encapsulation._canister.inner_radius
+        target = cavity - (reference or {}).get("radius", 0.0)
+        assembly = self._reference_electrode_assembly
+        if assembly.radius != target:
+            assembly.radius = target
+            self.reference_electrode_assembly = assembly
+        return [self._fit_record("radius", self._reference_electrode_assembly.radius, target, cavity)]
+
     def fit_assembly_height_to_canister(self) -> None:
         """Resize the jelly roll height to match the canister internal height."""
         target_height = self._encapsulation.internal_height

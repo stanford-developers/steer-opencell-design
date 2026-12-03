@@ -654,6 +654,13 @@ class TabWeldedCurrentCollector(_TapeCurrentCollector):
                 z_datum = (self._datum[2] - self._thickness / 2 - new_weld_tab._thickness / 2) * M_TO_MM
 
             new_weld_tab.datum = (x_datum, y_datum, z_datum)
+            # ``deepcopy`` leaves the copy unlinked. Link it the way
+            # deserialization does, so an edited collector matches its own
+            # serialize/deserialize round trip (``Utils.Sweep.BaselineSnapshot``
+            # requires that). The ``weld_tabs`` setter raises
+            # ``DerivedCopyEditError``, so a change made to a placed tab fails
+            # loudly on propagation instead of being lost.
+            new_weld_tab._set_parent(self, "weld_tabs")
             self._weld_tabs.append(new_weld_tab)
 
     def get_weld_tab_center_line(self) -> np.ndarray:
@@ -854,6 +861,18 @@ class TabWeldedCurrentCollector(_TapeCurrentCollector):
         Returns a list of WeldTab objects representing the weld tabs on the current collector.
         """
         return self._weld_tabs
+
+    @weld_tabs.setter
+    def weld_tabs(self, value) -> None:
+        # Reached when a change to one placed tab is propagated to the collector.
+        from steer_opencell_design.Utils.Validation import DerivedCopyEditError
+
+        raise DerivedCopyEditError(
+            "A placed weld tab is a copy generated from this current collector's "
+            "tab settings, so a change to one tab cannot be kept. Change the "
+            "collector's weld_tab, tab_width, tab_length, tab_thickness, "
+            "tab_overhang or weld_tab_positions instead."
+        )
 
     @property
     def tab_width(self) -> float:

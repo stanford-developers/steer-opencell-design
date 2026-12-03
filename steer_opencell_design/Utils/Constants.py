@@ -49,8 +49,19 @@ half of the discharge curve.
 
 DIMENSION_FIT_TOLERANCE_M: float = 2e-3
 """Allowed oversize of the electrode assembly over the encapsulation's
-internal cavity, in metres. Used by cylindrical cells to validate
-"assembly fits inside canister".
+internal cavity, in metres (2 mm). Used by cylindrical cells to validate
+"assembly fits inside canister", and by ``geometry_diagnostics`` on every
+cell (see ``Utils/Validation.py``): an assembly up to 2 mm larger than the
+cavity is reported as ``within_tolerance`` and still counts as fitting; only
+an excess of more than 2 mm is a ``conflict``.
+
+Why 2 mm and not zero: a strict comparison misfires on designs that ship as
+valid. Measured on the reference cells: the NMC811 cylindrical tabbed cell's
+roll and cavity are both 134 mm and differ only by floating-point rounding
+(134.00000000000003 vs 133.99999999999997 mm), and both stacked prismatic
+reference cells have 290 mm stacks in a 289 mm cavity. The tolerance has not
+been validated against manufacturing data; confirm it with the maintainers
+before relying on it for a specific cell format.
 """
 
 

@@ -47,6 +47,7 @@ A Python package for designing and modeling lithium-ion and sodium-ion battery c
 - [Units Convention](#units-convention)
 - [Propagating Changes Through the Hierarchy](#propagating-changes-through-the-hierarchy)
 - [Serialization](#serialization)
+- [Parameter Sweeps](#parameter-sweeps)
 - [Loading from Database](#loading-from-database)
 - [STEER Ecosystem](#steer-ecosystem)
 - [Testing](#testing)
@@ -78,6 +79,7 @@ The full documentation is hosted at **[https://stanford-developers.github.io/ste
 - **Cost and mass breakdowns** — automatic roll-up of cost and mass from component level to cell level
 - **Interactive visualization** — Plotly-based cross-sections, top-down views, capacity plots, and sunburst breakdowns
 - **Serialization** — serialize and deserialize full cell configurations for storage and sharing
+- **Parameter sweeps** — reproducible full-factorial sweeps of any numeric property, each case on an isolated copy of the cell, sequentially or in worker processes
 - **Database integration** — load reference materials and cell designs from the STEER database
 - **Change propagation** — modify any parameter and automatically recalculate all dependent properties up the hierarchy
 
@@ -1148,7 +1150,11 @@ Controls how interdependent electrode properties (`mass_loading`, `calender_dens
 
 #### `NPRatioControlMode`
 
-Controls how N/P ratio adjustments propagate through the layup.
+Controls how N/P ratio adjustments propagate through the layup. The `np_ratio`
+setter keeps the cathode voltage cutoff; with the layup's
+`np_ratio_holds_maximum_voltage = True` it keeps the maximum operating voltage
+instead, re-solving the cutoff until the N/P ratio is reached (see the Parameter
+Sweeps guide).
 
 | Value | Behavior |
 |---|---|
@@ -1327,6 +1333,30 @@ restored_cell = ocd.CylindricalCell.deserialize(data)
 ```
 
 The serialized output is a plain Python dict that can be converted to JSON for file storage or API transport.
+
+---
+
+## Parameter Sweeps
+
+`steer_opencell_design.Utils.Sweep` evaluates a cell at every combination of a few parameter values. Each case is rebuilt from one serialized baseline, so cases never affect each other or the cell you pass in, and the result carries a manifest (baseline SHA-256, specification, versions) for replaying it:
+
+```python
+from steer_opencell_design.Utils.Sweep import SweepAxis, SweepSpec, run_sweep
+
+cell = ocd.PrismaticCell.from_database("LFP Flat Wound Prismatic Cell", table_name="cell_references")
+spec = SweepSpec(
+    axes=(SweepAxis("reference_electrode_assembly.layup.cathode.mass_loading", (15.0, 16.0, 17.0, 18.0)),),
+    metrics=("energy", "specific_energy", "cost_per_energy"),
+)
+result = run_sweep(cell, spec)
+result.to_csv("sweep.csv")
+```
+
+Sweeps run sequentially by default (`workers=1`). `run_sweep(cell, spec, workers=4)` evaluates the cases in four worker processes and returns the same result, but it only pays off for sweeps large enough to outweigh starting the workers: on the LFP reference cell (Apple M1), 100 cases on 4 workers ran 1.20× faster than sequential, while 10- and 50-case sweeps were slower in parallel.
+
+An axis can carry `linked` axes that move with it (both separators of a wound layup, or two formulation weights that must sum to 100 %), `readouts` record further model properties from every case, and `fit_to_container=True` resizes the electrode assemblies to fill the baseline's can (or, for a pouch, to hold its thickness) in every case.
+
+See the [Parameter Sweeps guide](https://stanford-developers.github.io/steer-opencell-design/concepts/sweeps/) for error handling, replay, linked parameters, readouts, holding the container, a fixed N/P ratio, and limitations.
 
 ---
 

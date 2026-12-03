@@ -41,6 +41,18 @@ class _Stack(_ElectrodeAssembly):
     ValueError
         If n_layers is not a positive integer
     """
+    @classmethod
+    def _from_dict(cls, data: dict):
+        obj = super()._from_dict(data)
+        # Serialization writes each layer once per list that holds it, so a
+        # loaded stack would hold separate copies in ``_anodes`` /
+        # ``_cathodes`` / ``_separators`` and in ``_stack``. Rebuild the groups
+        # from ``_stack``, as ``_calculate_stack`` does, so a loaded stack and
+        # an edited one have the same structure and links.
+        if isinstance(obj.__dict__.get("_stack"), list):
+            obj._group_stack_layers()
+        return obj
+
     def __init__(
             self, 
             layup: Union[MonoLayer, ZFoldMonoLayer],
@@ -111,9 +123,7 @@ class _Stack(_ElectrodeAssembly):
         self._stack = stack
 
         # Cache component groups for fast access
-        self._anodes = [a for a in self._stack if isinstance(a, Anode)]
-        self._cathodes = [c for c in self._stack if isinstance(c, Cathode)]
-        self._separators = [s for s in self._stack if isinstance(s, Separator)]
+        self._group_stack_layers()
 
         return self._stack
 
@@ -346,6 +356,25 @@ class _Stack(_ElectrodeAssembly):
         """Generate a top-down Plotly figure of the stack."""
         return self._layup.plot_top_down_view(**kwargs)
 
+    def _group_stack_layers(self) -> None:
+        """Group the stack's layers by type and link them to the stack.
+
+        Each layer (a copy) is held by ``_stack`` and by one group list
+        (``_anodes``, ``_cathodes``, ``_separators``). Links follow the order
+        deserialization uses (attributes in order, the last list holding a
+        layer names it), so a stack matches its own serialize/deserialize round
+        trip (``Utils.Sweep.BaselineSnapshot`` requires that). The group
+        properties' setters raise ``DerivedCopyEditError``, so a change made to
+        one layer fails loudly on propagation instead of being lost.
+        """
+        self._anodes = [a for a in self._stack if isinstance(a, Anode)]
+        self._cathodes = [c for c in self._stack if isinstance(c, Cathode)]
+        self._separators = [s for s in self._stack if isinstance(s, Separator)]
+        layer_lists = ("_stack", "_anodes", "_cathodes", "_separators")
+        for key, value in list(self.__dict__.items()):
+            if key in layer_lists:
+                self._set_parent_on_value(value, key[1:])
+
     @staticmethod
     def add_layer(stack: list, component: Any, z_datum: float) -> Tuple[float, list]:
         """
@@ -442,6 +471,49 @@ class _Stack(_ElectrodeAssembly):
     def stack(self) -> dict:
         """Return the stack of components."""
         return self._stack
+
+    # Views of the layer groups. Each layer is linked to the stack under one of
+    # these names; without a property, propagating a change from a single
+    # layer silently added a stray attribute to the stack and the change never
+    # reached the cell. The setters refuse it with a message saying what to
+    # edit instead.
+    @property
+    def anodes(self) -> list:
+        """The stack's anode layers, bottom to top."""
+        return self._anodes
+
+    @anodes.setter
+    def anodes(self, value) -> None:
+        self._refuse_layer_edit()
+
+    @property
+    def cathodes(self) -> list:
+        """The stack's cathode layers, bottom to top."""
+        return self._cathodes
+
+    @cathodes.setter
+    def cathodes(self, value) -> None:
+        self._refuse_layer_edit()
+
+    @property
+    def separators(self) -> list:
+        """The stack's separator layers, bottom to top."""
+        return self._separators
+
+    @separators.setter
+    def separators(self, value) -> None:
+        self._refuse_layer_edit()
+
+    @staticmethod
+    def _refuse_layer_edit() -> None:
+        # Reached when a change to one layer is propagated to the stack.
+        from steer_opencell_design.Utils.Validation import DerivedCopyEditError
+
+        raise DerivedCopyEditError(
+            "A stack layer is a copy generated from the stack's layup, so a "
+            "change to one layer cannot be kept. Change the layup's anode, "
+            "cathode or separator, or the stack's n_layers, instead."
+        )
 
     @property
     def n_layers(self) -> int:
@@ -773,9 +845,7 @@ class ZFoldStack(_Stack):
         self._stack = stack
 
         # Cache component groups for fast access
-        self._anodes = [a for a in self._stack if isinstance(a, Anode)]
-        self._cathodes = [c for c in self._stack if isinstance(c, Cathode)]
-        self._separators = [s for s in self._stack if isinstance(s, Separator)]
+        self._group_stack_layers()
 
         return self._stack
 
