@@ -45,6 +45,7 @@ from steer_opencell_design.Components.CurrentCollectors.Tabless import (
     TablessCurrentCollector,
 )
 from steer_opencell_design.Utils.Ranges import shifted_range
+from steer_opencell_design.Utils.Validation import GeometryValidityError
 from steer_opencell_design.Constructions.ElectrodeAssemblies.Winding import (
     ROUND_POINTS_PER_TURN,
     ROUND_POINTS_PER_TURN_HIRES,
@@ -3696,13 +3697,16 @@ class FlatWoundJellyRoll(_JellyRoll):
             collector._tab_width
         )
         if minimum_position > maximum_position:
-            raise ValueError(
+            # GeometryValidityError (a ValueError) marks a configuration whose
+            # geometry is impossible, so a sweep reports it as physically
+            # invalid rather than as a computation failure.
+            raise GeometryValidityError(
                 f"{name} cannot fit because the tab is wider than the straight "
                 "racetrack section."
             )
 
         if position < minimum_position or position > maximum_position:
-            raise ValueError(
+            raise GeometryValidityError(
                 f"{name} must keep the complete tab on a straight racetrack "
                 f"section; valid range is {minimum_position * M_TO_MM:.2f} to "
                 f"{maximum_position * M_TO_MM:.2f} mm."
@@ -3814,7 +3818,7 @@ class FlatWoundJellyRoll(_JellyRoll):
                 tab_width=collector._tab_width,
             )
             if len(centers_global) == 0:
-                raise ValueError(
+                raise GeometryValidityError(
                     f"{property_name} cannot be applied because the wound "
                     "geometry contains no complete turn with room for the full "
                     "tab at that position."

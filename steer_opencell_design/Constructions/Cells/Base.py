@@ -49,6 +49,11 @@ from steer_opencell_design.Utils.Constants import (
 )
 from steer_core.Utils import round_dict_recursive
 from steer_opencell_design.Utils.Outline import outline_mesh
+from steer_opencell_design.Utils.Validation import (
+    adjustment_diagnostic,
+    capacity_diagnostic,
+    geometry_status as _geometry_status,
+)
 
 from steer_opencell_design.Materials.Electrolytes import Electrolyte
 
@@ -72,7 +77,7 @@ from copy import deepcopy
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import re
 from scipy.optimize import brentq
 
@@ -362,6 +367,16 @@ class _Cell(
         # Clear their cached data
         for assembly in self._electrode_assemblies:
             assembly._clear_cached_data()
+            # ``deepcopy`` clears the copy's parent reference. Deserialization
+            # restores it (``_restore_child_parent_refs``), so without this an
+            # edited cell and the same cell after a serialize/deserialize round
+            # trip would differ, and an edited cell could not be serialized
+            # reproducibly (``Utils.Sweep.BaselineSnapshot`` refuses it). The
+            # copies are now always in the state deserialization gives them.
+            # The ``electrode_assemblies`` setter raises
+            # ``DerivedCopyEditError``, so propagating a change from a copy
+            # fails loudly instead of silently not reaching the cell.
+            assembly._set_parent(self, "electrode_assemblies")
 
         return self._electrode_assemblies
     
@@ -1248,7 +1263,182 @@ class _Cell(
     def electrode_assemblies(self) -> list[_ElectrodeAssembly]:
         """List of electrode assemblies in the cell."""
         return self._electrode_assemblies
-    
+
+    @electrode_assemblies.setter
+    def electrode_assemblies(self, value) -> None:
+        # Reached when a change to one assembly copy is propagated to the cell.
+        from steer_opencell_design.Utils.Validation import DerivedCopyEditError
+
+        raise DerivedCopyEditError(
+            "Each electrode assembly in a cell is a copy of its "
+            "reference_electrode_assembly, so a change to one copy cannot be "
+            "kept. Edit cell.reference_electrode_assembly instead."
+        )
+
+    # -- geometric validity -------------------------------------------------
+
+    def geometry_diagnostics(self) -> List[Dict[str, Any]]:
+        """Structured geometry diagnostics for the cell as currently built.
+
+        Each entry is a dict with ``code``, ``severity``, ``component``,
+        ``quantity``, ``value``, ``limit``, ``tolerance``, ``unit`` and a
+        researcher-readable ``message``. Severities:
+
+        - ``conflict``: an assembly is larger than the encapsulation's cavity by
+          more than the 2 mm fit tolerance (``DIMENSION_FIT_TOLERANCE_M``). The
+          model does not resize the encapsulation and raises no error, so its
+          metrics describe a cell that cannot be assembled as specified.
+        - ``within_tolerance``: larger than the cavity by at most 2 mm; still
+          treated as fitting, and reported so the overlap is visible.
+        - ``adjusted``: the model changed part of the configuration it was
+          given (for example, weld tabs that no longer fit on the foil).
+
+        The checks read the cell; they never modify it. Formats without a
+        cavity check (pouch and flex-frame cells, whose enclosure is sized
+        from the assembly) only report adjustments.
+        """
+        return self._fit_diagnostics() + self._tab_adjustment_diagnostics()
+
+    @property
+    def geometry_status(self) -> str:
+        """``"conflict"``, ``"adjusted"`` or ``"clear"`` (see ``geometry_diagnostics``)."""
+        return _geometry_status(self.geometry_diagnostics())
+
+    def _fit_diagnostics(self) -> List[Dict[str, Any]]:
+        """Assembly-versus-cavity checks; overridden by formats that have one."""
+        return []
+
+    def _tab_adjustment_diagnostics(self) -> List[Dict[str, Any]]:
+        """Weld tabs the model left out because they no longer fit on the foil.
+
+        ``_TabbedCurrentCollector`` keeps the requested positions and only
+        activates those within the current foil length (see
+        ``_sync_weld_tab_positions``), so a shorter layup silently carries
+        fewer tabs than the design asked for.
+        """
+        diagnostics = []
+        layup = self._reference_electrode_assembly._layup
+        for electrode_name in ("cathode", "anode"):
+            electrode = getattr(layup, f"_{electrode_name}", None)
+            collector = getattr(electrode, "_current_collector", None)
+            requested = getattr(collector, "_requested_weld_tab_positions", None)
+            active = getattr(collector, "_weld_tab_positions", None)
+            if requested is None or active is None or len(active) >= len(requested):
+                continue
+            dropped = len(requested) - len(active)
+            diagnostics.append(
+                adjustment_diagnostic(
+                    code="weld_tabs_left_out",
+                    component=f"reference_electrode_assembly.layup.{electrode_name}.current_collector",
+                    quantity="weld tab count",
+                    value=len(active),
+                    requested=len(requested),
+                    unit="count",
+                    message=(
+                        f"{dropped} of the {len(requested)} {electrode_name} weld tabs lie "
+                        "beyond the end of the shortened foil, so the model left them "
+                        f"out; the cell is computed with {len(active)}."
+                    ),
+                )
+            )
+        return diagnostics
+
+    def material_diagnostics(self) -> List[Dict[str, Any]]:
+        """Material checks for the cell as currently built.
+
+        One ``reversible_exceeds_irreversible_capacity`` diagnostic (severity
+        ``review``, see ``capacity_diagnostic``) for each active material
+        whose reversible specific capacity is larger than its irreversible
+        (first-charge) one. Same fields as ``geometry_diagnostics``. Reported
+        only: the model computes the cell either way, and ``geometry_status``
+        does not change. The checks read the cell; they never modify it.
+        """
+        diagnostics = []
+        layup = self._reference_electrode_assembly._layup
+        for electrode_name in ("cathode", "anode"):
+            electrode = getattr(layup, f"_{electrode_name}", None)
+            formulation = getattr(electrode, "_formulation", None)
+            if formulation is None:
+                continue
+            for index, material in enumerate(formulation._active_materials):
+                diagnostic = capacity_diagnostic(
+                    f"reference_electrode_assembly.layup.{electrode_name}"
+                    f".formulation.active_material_{index + 1}",
+                    material.reversible_specific_capacity,
+                    material.irreversible_specific_capacity,
+                )
+                if diagnostic is not None:
+                    diagnostics.append(diagnostic)
+        return diagnostics
+
+    # -- holding the container ---------------------------------------------
+
+    def _container_reference(self) -> Any:
+        """What a sweep passes to ``fit_assemblies_to_container``, read from the
+        baseline before any change: ``None`` for a cell in a rigid can (the can
+        itself is held and filled, with no clearance); for a pouch cell, its
+        thickness."""
+        raise NotImplementedError(
+            f"{type(self).__name__} has no container to fit its electrode assemblies to."
+        )
+
+    def fit_assemblies_to_container(self, reference: Any = None) -> List[Dict[str, Any]]:
+        """Resize the electrode assemblies to the container, keeping the container.
+
+        ``reference`` is, for a cell in a rigid can, the clearance to leave
+        along each fitted dimension in mm (none: fill the can); for a pouch
+        cell, the thickness to hold (a sweep passes the baseline's, from
+        ``_container_reference``). Overridden by the formats
+        that have a container to hold (cylindrical, prismatic and pouch cells);
+        see each. Returns one record per held dimension, ``{"quantity",
+        "value", "limit", "cavity", "unit"}``: the assemblies' extent after
+        fitting, the extent held, and the space that holds them (mm).
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} has no container to fit its electrode assemblies to."
+        )
+
+    def _fit_stack_layers(self, estimate: int, fits: Callable[[], bool]) -> None:
+        """Give the stack the most whole layers for which ``fits()`` holds.
+
+        ``estimate`` is a starting layer count (the linear thickness model
+        rounded down); it is checked against the rebuilt cell, one layer at a
+        time, within ``n_layers_hard_range``. If even the fewest layers do not
+        fit, the stack keeps the fewest, and the cell's own checks report it.
+        """
+        low, high = self._reference_electrode_assembly.n_layers_hard_range
+
+        def build(n_layers: int) -> None:
+            stack = self._reference_electrode_assembly
+            stack.n_layers = n_layers
+            self.reference_electrode_assembly = stack
+
+        n_layers = min(max(int(estimate), low), high)
+        build(n_layers)
+        if fits():
+            while n_layers < high:
+                build(n_layers + 1)
+                if not fits():
+                    build(n_layers)
+                    break
+                n_layers += 1
+        else:
+            while n_layers > low:
+                n_layers -= 1
+                build(n_layers)
+                if fits():
+                    break
+
+    @staticmethod
+    def _fit_record(quantity: str, value: float, limit: float, cavity: float) -> Dict[str, Any]:
+        return {
+            "quantity": quantity,
+            "value": float(value),
+            "limit": float(limit),
+            "cavity": float(cavity),
+            "unit": "mm",
+        }
+
     @property
     def cost(self) -> float:
         """Cell cost in dollars."""

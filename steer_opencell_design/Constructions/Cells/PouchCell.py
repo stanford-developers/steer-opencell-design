@@ -15,7 +15,8 @@ from steer_core.Decorators.General import calculate_all_properties, calculate_bu
 from steer_core.Constants.Units import *
 from steer_core.Mixins.Propagation import propagating_setter
 
-from typing import Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+import math
 import warnings
 import plotly.graph_objects as go
 import numpy as np
@@ -399,6 +400,40 @@ class PouchCell(_Cell):
     def bottom_seal_thickness_hard_range(self) -> Tuple[float, float]:
         """Get the hard limit range for bottom seal thickness in mm."""
         return (0.1, 50.0)
+
+    def _container_reference(self) -> Optional[float]:
+        """The cell thickness: what a pouch cell holds (see ``fit_assemblies_to_container``)."""
+        return self.thickness
+
+    def fit_assemblies_to_container(self, reference: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Keep the cell thickness at ``reference`` mm, changing the assemblies.
+
+        A pouch is sized from its assemblies, so the thickness to hold is given
+        (from ``_container_reference``; a sweep passes the baseline's). The thickness
+        change is shared over the ``n_electrode_assembly`` assemblies, as in the
+        ``thickness`` setter, and then:
+
+        - Stack: the most whole layers for which the cell is no thicker than
+          ``reference`` (the ``thickness`` setter instead rounds to the nearest
+          layer, which can be thicker).
+        - Flat-wound roll: the electrode length is re-solved with the roll's
+          ``thickness`` setter; the solver stops within its own tolerance, so
+          the cell can end a few micrometres thicker.
+        """
+        if reference is None:
+            raise ValueError("A pouch cell holds its thickness: give the thickness to keep, in mm.")
+        target = float(reference)
+        assembly = self._reference_electrode_assembly
+        assembly_target = assembly.thickness + (target - self.thickness) / self._n_electrode_assembly
+        if isinstance(assembly, FlatWoundJellyRoll):
+            if self.thickness != target:
+                assembly.thickness = assembly_target
+                self.reference_electrode_assembly = assembly
+        else:
+            base, per_layer = assembly._compute_thickness_components()
+            estimate = math.floor((assembly_target * MM_TO_M - base) / per_layer)
+            self._fit_stack_layers(estimate, lambda: self.thickness <= target)
+        return [self._fit_record("thickness", self.thickness, target, target)]
 
     @property
     def reference_electrode_assembly(self) -> ZFoldStack | PunchedStack | FlatWoundJellyRoll:

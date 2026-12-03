@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2024-2026 Stanford University
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+import math
 from copy import deepcopy
 import unittest
 import plotly.graph_objects as go
@@ -400,6 +401,22 @@ class TestSimpleLaminate(unittest.TestCase):
         # Check that anode mass loading changed appropriately
         expected_anode_mass_loading = (target_np_ratio / initial_np_ratio) * initial_anode_mass_loading
         self.assertAlmostEqual(self.layup.anode.mass_loading, expected_anode_mass_loading, places=2)
+
+    def test_np_ratio_setter_can_keep_the_maximum_voltage(self):
+        """Opt-in: the cutoff is re-solved, so the voltage stays and N/P is reached."""
+        self.assertFalse(self.layup.np_ratio_holds_maximum_voltage)
+        with self.assertRaises(TypeError):
+            self.layup.np_ratio_holds_maximum_voltage = 1
+        for mode in NPRatioControlMode:
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.layup.np_ratio_control_mode = mode
+                self.layup.np_ratio_holds_maximum_voltage = True
+                voltage = self.layup.maximum_operating_voltage
+                target = self.layup.np_ratio * 0.9
+                self.layup.np_ratio = target
+                self.assertEqual(self.layup.maximum_operating_voltage, voltage)
+                self.assertTrue(math.isclose(self.layup.np_ratio, target, rel_tol=1e-12))
 
     def test_np_ratio_setter_fixed_anode_mode(self):
         """Test np_ratio setter in FIXED_ANODE mode."""

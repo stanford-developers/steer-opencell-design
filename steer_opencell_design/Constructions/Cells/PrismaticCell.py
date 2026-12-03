@@ -9,12 +9,14 @@ from steer_opencell_design.Constructions.ElectrodeAssemblies.Stacks import ZFold
 from steer_opencell_design.Materials.Electrolytes import Electrolyte
 from steer_opencell_design.Constructions.Cells.Base import _Cell
 from steer_opencell_design.Utils.Ranges import shifted_range
+from steer_opencell_design.Utils.Validation import fit_diagnostic
 
 from steer_core.Decorators.General import calculate_all_properties, recalculate
 from steer_core.Mixins.Propagation import propagating_setter
 from steer_core.Constants.Units import *
 
-from typing import Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+import math
 import plotly.graph_objects as go
 import numpy as np
 
@@ -206,6 +208,44 @@ class PrismaticCell(_Cell):
             return (low * self._n_electrode_assembly, high * self._n_electrode_assembly)
         owner = assembly.layup if isinstance(assembly, _Stack) else assembly
         return getattr(owner, dimension + suffix)
+
+    def _fit_diagnostics(self) -> List[Dict[str, Any]]:
+        """The assemblies against the can's internal cavity, axis by axis.
+
+        Uses the same extents the cell sizes itself with (``_assembly_extent``):
+        a flat-wound roll's own width and height -- its height includes the
+        crumpled tab stack, so a taller tab shows up here -- or a stack's
+        layup, and ``n_electrode_assembly`` x thickness along the length. The
+        can is never resized to follow the assemblies, so this is the only
+        place an oversize assembly is reported. Severity follows the 2 mm fit
+        tolerance (``DIMENSION_FIT_TOLERANCE_M``, see ``fit_diagnostic``).
+
+        For a stack, tabs are not part of the layup extent (a prismatic cell
+        clips them into the lid space), so they are not checked here.
+        """
+        encapsulation = self._encapsulation
+        checks = (
+            ("assembly_height_exceeds_can", "height", encapsulation.internal_height),
+            ("assembly_width_exceeds_can", "width", encapsulation.internal_width),
+            ("assembly_stack_exceeds_can", "length", encapsulation.internal_length),
+        )
+        diagnostics = []
+        for code, dimension, limit in checks:
+            quantity = (
+                f"stack of {self._n_electrode_assembly} (thickness)"
+                if dimension == "length"
+                else dimension
+            )
+            diagnostic = fit_diagnostic(
+                code,
+                "reference_electrode_assembly",
+                quantity,
+                self._assembly_extent(dimension),
+                limit,
+            )
+            if diagnostic is not None:
+                diagnostics.append(diagnostic)
+        return diagnostics
 
     def _cell_dimension(self, dimension: str) -> float:
         return max(self._assembly_extent(dimension), getattr(self._encapsulation, dimension))
@@ -533,6 +573,68 @@ class PrismaticCell(_Cell):
         """
         self._encapsulation.fit_width(self._reference_electrode_assembly, clearance)
     
+    def _container_reference(self) -> None:
+        """Nothing beyond the can: a sweep fills it (no clearance)."""
+        return None
+
+    def fit_assemblies_to_container(self, reference: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
+        """Resize the electrode assemblies to the can, keeping the can.
+
+        The mirror of the ``fit_encapsulation_*_to_assemblies`` methods: the
+        assemblies follow the can instead of the can following them. The held
+        extents are the can's internal length and width less the clearances in
+        ``reference`` (``{"length": mm, "width": mm}``; none given: no
+        clearance, the can is filled).
+
+        - Stack: the most whole layers whose stack of ``n_electrode_assembly``
+          is no longer than the held length. The footprint (the layup sheet)
+          is not changed.
+        - Flat-wound roll: the electrode length is re-solved with the roll's
+          ``thickness`` setter so the stack of ``n_electrode_assembly`` rolls
+          has the held length; if the roll is then wider than the held width,
+          it is re-solved again with the ``width`` setter. A roll already at
+          the held length is left as it is. A roll grows in steps of about one
+          laminate thickness and the solver stops within its own tolerance, so
+          it can end a few micrometres larger than the target;
+          ``geometry_diagnostics`` report any overlap with the can. The height
+          (the electrode width and tabs) is not changed.
+        """
+        clearance = reference or {}
+        encapsulation = self._encapsulation
+        n_assemblies = self._n_electrode_assembly
+        length_cavity, width_cavity = encapsulation.internal_length, encapsulation.internal_width
+        length_limit = length_cavity - clearance.get("length", 0.0)
+        width_limit = width_cavity - clearance.get("width", 0.0)
+        assembly = self._reference_electrode_assembly
+        records = []
+        if isinstance(assembly, _Stack):
+            base, per_layer = assembly._compute_thickness_components()
+            estimate = math.floor((length_limit / n_assemblies * MM_TO_M - base) / per_layer)
+            self._fit_stack_layers(
+                estimate, lambda: self._assembly_extent("length") <= length_limit
+            )
+        else:
+            if self._assembly_extent("length") != length_limit:
+                assembly.thickness = length_limit / n_assemblies
+                self.reference_electrode_assembly = assembly
+            if self._assembly_extent("width") > width_limit:
+                assembly = self._reference_electrode_assembly
+                assembly.width = width_limit
+                self.reference_electrode_assembly = assembly
+            records.append(
+                self._fit_record("width", self._assembly_extent("width"), width_limit, width_cavity)
+            )
+        records.insert(
+            0,
+            self._fit_record(
+                f"stack of {n_assemblies} (thickness)",
+                self._assembly_extent("length"),
+                length_limit,
+                length_cavity,
+            ),
+        )
+        return records
+
     def fit_encapsulation_length_to_assemblies(self, clearance: float = 0) -> None:
         """Fit the encapsulation length to the electrode assemblies.
         

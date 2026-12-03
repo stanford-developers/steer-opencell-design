@@ -340,6 +340,10 @@ class MonoLayer(_Layup):
             sep._thickness = self._canonical_separator._thickness
             # Sync material
             sep._material = deepcopy(self._canonical_separator._material)
+            # link the copy as deserialization does, so an edited layup matches
+            # its own serialize/deserialize round trip
+            if hasattr(sep._material, "_set_parent"):
+                sep._material._set_parent(sep, "material")
             # Recalculate separator properties with new values
             sep._calculate_bulk_properties()
             sep._calculate_coordinates()

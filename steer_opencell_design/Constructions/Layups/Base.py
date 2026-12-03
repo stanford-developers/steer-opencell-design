@@ -8,6 +8,8 @@ from copy import copy, deepcopy
 from enum import Enum
 from typing import Tuple
 
+import math
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -52,6 +54,16 @@ DEFAULT_X_SPACING = 0.004  # Default x-axis sampling spacing in meters (4mm)
 
 # Thickness calculation fallback
 THICKNESS_FALLBACK = 0.0  # Return value when thickness cannot be determined
+
+
+# With np_ratio_holds_maximum_voltage, the np_ratio setter alternates rescaling
+# the loading and re-solving the voltage cutoff; it stops when N/P is this close
+# to the target (relative). 1e-13 is a numerical convergence criterion, a few
+# hundred times the float spacing and well inside the sweep's 1e-9 read-back
+# tolerance, not a physical threshold. The setter fails after this many steps
+# (the reference cells needed at most 30).
+NP_RATIO_CONVERGENCE_RTOL = 1e-13
+NP_RATIO_MAX_ITERATIONS = 50
 
 
 class NPRatioControlMode(Enum):
@@ -389,18 +401,12 @@ class _Layup(
             if separator._width < reference_electrode.current_collector._x_foil_length:
                 new_separator = deepcopy(separator)
                 new_separator.width = required_width
-                if separator_name == "bottom":
-                    self._bottom_separator = new_separator
-                else:
-                    self._top_separator = new_separator
+                self._replace_separator(separator_name, new_separator)
                 
             if separator._length < reference_electrode.current_collector._y_foil_length:
                 new_separator = deepcopy(separator)
                 new_separator.length = required_length
-                if separator_name == "bottom":
-                    self._bottom_separator = new_separator
-                else:
-                    self._top_separator = new_separator
+                self._replace_separator(separator_name, new_separator)
         else:
             # When not rotated, length maps to x-direction, width to y-direction
             required_length = reference_electrode.current_collector.x_foil_length + thickness_buffer
@@ -409,18 +415,28 @@ class _Layup(
             if separator._length < reference_electrode.current_collector._x_foil_length:
                 new_separator = deepcopy(separator)
                 new_separator.length = required_length
-                if separator_name == "bottom":
-                    self._bottom_separator = new_separator
-                else:
-                    self._top_separator = new_separator
+                self._replace_separator(separator_name, new_separator)
                 
             if separator._width < reference_electrode.current_collector._y_foil_length:
                 new_separator = deepcopy(separator)
                 new_separator.width = required_width
-                if separator_name == "bottom":
-                    self._bottom_separator = new_separator
-                else:
-                    self._top_separator = new_separator
+                self._replace_separator(separator_name, new_separator)
+
+    def _replace_separator(self, separator_name: str, new_separator: Separator) -> None:
+        """Store a resized separator copy, linked to this layup.
+
+        ``deepcopy`` clears the copy's parent reference. Without re-linking it,
+        later edits to the separator would not propagate to the layup and cell
+        (their results would silently stay stale), and the layup would no longer
+        match its own serialize/deserialize round trip, which restores the link
+        as ``"<side>_separator"``.
+        """
+        attr_name = f"{separator_name}_separator"
+        old = getattr(self, f"_{attr_name}", None)
+        if old is not None and old is not new_separator:
+            old._set_parent(None)
+        setattr(self, f"_{attr_name}", new_separator)
+        new_separator._set_parent(self, attr_name)
 
     def _update_anode_dimensions(self, cathode: Cathode):
         """Update anode dimensions to match cathode if smaller."""
@@ -944,8 +960,9 @@ class _Layup(
             self._bottom_separator._set_parent(None)
         # assign to self
         self._bottom_separator = bottom_separator
-        # Set parent reference on new separator
-        bottom_separator._set_parent(self)
+        # Set parent reference on new separator, under the name deserialization
+        # restores, so a layup built in code matches its own round trip
+        bottom_separator._set_parent(self, "bottom_separator")
 
     def _set_top_separator(self, top_separator: Separator):
         """Internal method to set the top separator with validation and parent management."""
@@ -971,8 +988,9 @@ class _Layup(
             self._top_separator._set_parent(None)
         # assign to self
         self._top_separator = top_separator
-        # Set parent reference on new separator
-        top_separator._set_parent(self)
+        # Set parent reference on new separator, under the name deserialization
+        # restores, so a layup built in code matches its own round trip
+        top_separator._set_parent(self, "top_separator")
 
     @anode.setter
     @calculate_all_properties
@@ -1002,11 +1020,40 @@ class _Layup(
         if self._update_properties:
             self._update_separator_sizes(self._anode)
 
+    @property
+    def np_ratio_holds_maximum_voltage(self) -> bool:
+        """Whether the ``np_ratio`` setter keeps the maximum operating voltage
+        (default ``False``: it keeps the cathode voltage cutoff)."""
+        return getattr(self, "_np_ratio_holds_maximum_voltage", False)
+
+    @np_ratio_holds_maximum_voltage.setter
+    def np_ratio_holds_maximum_voltage(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(f"np_ratio_holds_maximum_voltage must be True or False, got {value!r}.")
+        # Stored only when on, so a layup that never uses it serializes as before.
+        if value:
+            self._np_ratio_holds_maximum_voltage = True
+        else:
+            self.__dict__.pop("_np_ratio_holds_maximum_voltage", None)
+
     @np_ratio.setter
-    @calculate_all_properties
     def np_ratio(self, np_ratio: float) -> None:
         """
         Set the n/p ratio (anode to cathode capacity ratio) of the layup.
+
+        The electrode chosen by ``np_ratio_control_mode`` is rescaled at the
+        current cathode voltage cutoff, so the cutoff is kept and the full-cell
+        maximum voltage follows the new balance.
+
+        With ``np_ratio_holds_maximum_voltage`` on, the maximum operating
+        voltage is kept instead: after each rescale the cutoff is re-solved for
+        the voltage the layup had (the ``maximum_operating_voltage`` setter).
+        That changes the cathode's capacity, and with it the N/P ratio, so the
+        two steps are repeated until the N/P ratio is within
+        ``NP_RATIO_CONVERGENCE_RTOL`` of the target. The voltage is then the
+        one the layup had (or its clamped value, if it is no longer reachable).
+        In either case the minimum operating voltage is not held: it is clamped
+        into the range of the new discharge curve, as after any change.
 
         Parameters
         ----------
@@ -1017,6 +1064,54 @@ class _Layup(
             return  # N/P ratio is not applicable for anode-free designs
         self.validate_positive_float(np_ratio, "np_ratio")
 
+        # The voltage to keep: the value last set or derived. It is read before
+        # any change, because every full recalculation re-derives it from the
+        # cathode voltage cutoff (_calculate_upper_voltage_limit_range).
+        voltage = getattr(self, "_maximum_operating_voltage", None)
+
+        # Default (the original behaviour): one rescale at the kept cutoff. The
+        # full-cell maximum voltage then follows the new balance.
+        if not self.np_ratio_holds_maximum_voltage or voltage is None:
+            self._rescale_for_np_ratio(np_ratio)
+            return
+
+        # Holding the voltage. N/P and the full-cell maximum voltage both depend
+        # on the loading and on the cathode cutoff:
+        #   - rescaling the loading at a fixed cutoff reaches the N/P target but
+        #     moves the voltage (the anode potential at the top of charge changes);
+        #   - re-solving the cutoff for the voltage (brentq in the
+        #     maximum_operating_voltage setter) changes the cathode's maximum
+        #     capacity, which moves N/P.
+        # Alternating the two is a fixed-point iteration. Each round shrinks the
+        # voltage error (by about 0.5-0.7 on the reference cells), so it ends
+        # with the voltage setter, which stores the requested voltage exactly,
+        # and N/P within NP_RATIO_CONVERGENCE_RTOL of the target. Measured: 1
+        # step when N/P is unchanged, 2-3 on the LFP and NFPP reference cells, up
+        # to 30 for an N/P change of 20 % on the NMC811 cells.
+        for _ in range(NP_RATIO_MAX_ITERATIONS):
+            # Step 1: rescale toward the target at the current cutoff (N/P exact).
+            self._rescale_for_np_ratio(np_ratio)
+            # Already at the voltage (N/P unchanged, or recalculation off):
+            # nothing to re-solve.
+            if self._maximum_operating_voltage == voltage:
+                return
+            # Step 2: re-solve the cutoff for the voltage. If the voltage is out
+            # of reach at the new balance, the setter clamps it to the nearest
+            # reachable value, as it does when called directly.
+            self.maximum_operating_voltage = voltage
+            # Converged: the cutoff change no longer moves N/P noticeably.
+            if math.isclose(self._np_ratio, np_ratio, rel_tol=NP_RATIO_CONVERGENCE_RTOL, abs_tol=0.0):
+                return
+        # Not converged: fail loudly rather than leave N/P or the voltage off.
+        raise ValueError(
+            f"Could not reach an N/P ratio of {np_ratio} at a maximum operating voltage of "
+            f"{voltage} V in {NP_RATIO_MAX_ITERATIONS} steps (now {self._np_ratio})."
+        )
+
+    @calculate_all_properties
+    def _rescale_for_np_ratio(self, np_ratio: float) -> None:
+        """One rescale toward ``np_ratio`` by ``np_ratio_control_mode``, at the
+        current cathode voltage cutoff (the ``np_ratio`` setter's step)."""
         if self.np_ratio_control_mode == NPRatioControlMode.FIXED_CATHODE:
             new_anode_mass_loading = (np_ratio / self._np_ratio) * self.anode._mass_loading
             self._anode.mass_loading = new_anode_mass_loading * (KG_TO_MG / M_TO_CM**2)
