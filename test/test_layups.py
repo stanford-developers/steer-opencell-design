@@ -2002,6 +2002,19 @@ class TestLayupPropagation(unittest.TestCase):
         # Use layup's copy of cathode since that's what has the parent reference
         self.laminate.cathode.current_collector.propagate_changes()
 
+    def test_a_cathode_grown_both_ways_stays_covered(self):
+        """Separators and anode follow a cathode made longer and wider at once."""
+        collector = self.laminate.cathode.current_collector
+        collector.length, collector.width = 4600, 320
+        collector.propagate_changes()
+        cathode = self.laminate.cathode.current_collector
+        anode = self.laminate.anode.current_collector
+        for separator in (self.laminate.top_separator, self.laminate.bottom_separator):
+            self.assertGreaterEqual(separator._length, cathode._x_foil_length)
+            self.assertGreaterEqual(separator._width, cathode._y_foil_length)
+        self.assertGreaterEqual(anode._x_foil_length, cathode._x_foil_length)
+        self.assertGreaterEqual(anode._y_foil_length, cathode._y_foil_length)
+
 
 class TestAnodeFreeMonoLayer(unittest.TestCase):
     """Tests for a MonoLayer with an anode-free anode (formulation=None)."""

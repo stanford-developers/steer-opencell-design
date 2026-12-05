@@ -2520,6 +2520,14 @@ class TestStackedPrismaticCell(unittest.TestCase):
         self.assertGreater(max_length, 0)
         self.assertLess(max_length, 100)  # Reasonable upper bound
 
+    def test_clipped_tab_length_reaches_the_cell_at_once(self):
+        """A new clip changes the cell's mass and cost as a full recompute does."""
+        self.cell.clipped_tab_length = 2
+        mass, cost = self.cell.mass, self.cell.cost
+        self.cell._calculate_all_properties()
+        self.assertAlmostEqual(self.cell.mass, mass, places=6)
+        self.assertAlmostEqual(self.cell.cost, cost, places=6)
+
     def test_operating_voltage_window_setter(self):
         """Test setting operating voltage window updates energy calculations."""
         original_energy = self.cell.energy
@@ -3845,6 +3853,35 @@ class TestFromLoadedCell(unittest.TestCase):
         self.assertIsNotNone(self.sodium_teardown.mass)
         self.assertIsNotNone(self.sodium_teardown.cost)
 
+    def test_first_coulombic_efficiency(self):
+        """First discharge over first charge in %, inside the voltage window."""
+        cell = self.lithium_metal_cell
+        fce = cell.first_coulombic_efficiency
+        expected = 100 * cell.reversible_capacity / cell.irreversible_capacity
+        self.assertAlmostEqual(fce, expected, places=9)
+        self.assertTrue(0 < fce <= 100)
+        cell.minimum_operating_voltage = cell.minimum_operating_voltage_range[1]
+        self.assertLess(cell.first_coulombic_efficiency, fce)
+        cell._irreversible_capacity = 0.0  # no first charge
+        self.assertIsNone(cell.first_coulombic_efficiency)
+
+    def test_cell_type_conversions_keep_the_electrolyte_overfill(self):
+        """The overfill is a percent: each conversion keeps it, even at 100 %."""
+        cell = self.lithium_metal_cell  # 20 %
+        flat = ocd.FlatWoundJellyRoll.from_round_jelly_roll
+        cell.reference_electrode_assembly = flat(cell.reference_electrode_assembly)
+        self.assertAlmostEqual(cell.electrolyte_overfill, 20)
+        wound = ocd.WoundJellyRoll.from_flat_jelly_roll
+        cell.reference_electrode_assembly = wound(cell.reference_electrode_assembly)
+        self.assertAlmostEqual(cell.electrolyte_overfill, 20)
+        cell = ocd.PrismaticCell.from_database(
+            "NMC811 Stacked Prismatic Cell", table_name="cell_references"
+        )
+        cell.electrolyte.mass = cell.electrolyte.mass_range[1]  # 100 %, + float noise
+        cell.electrolyte.propagate_changes()
+        cell.encapsulation = ocd.PouchEncapsulation.from_prismatic(cell.encapsulation)
+        self.assertAlmostEqual(cell.electrolyte_overfill, 100)
+
     def test_radius_setter(self):
         import time
 
@@ -4600,6 +4637,15 @@ class TestPouchTabsFollowTheWidth(unittest.TestCase):
         reference = deepcopy(self.base)
         reference.width = self.base.width
         self.assertAlmostEqual(cell.energy, reference.energy, places=9)
+
+    def test_made_stacked_the_tabs_are_fitted_at_once(self):
+        """A stacked layup measures the anode tab from the foil's other end, which
+        puts it on the cathode's here: the conversion fits the tabs, as the next
+        edit would."""
+        cell = deepcopy(self.base)
+        assembly = cell.reference_electrode_assembly
+        assembly.layup = ocd.MonoLayer.from_zfold_monolayer(assembly.layup)
+        self._check(cell)
 
 if __name__ == "__main__":
     unittest.main()

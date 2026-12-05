@@ -388,12 +388,15 @@ class MonoLayer(_Layup):
         separator.width = zfold_monolayer.anode.current_collector.x_foil_length + 4
         separator.length = zfold_monolayer.anode.current_collector.y_foil_length + 4
         
-        return cls(
+        layup = cls(
             cathode=deepcopy(zfold_monolayer.cathode),
             anode=deepcopy(zfold_monolayer.anode),
             separator=separator,
             electrode_orientation=deepcopy(zfold_monolayer.electrode_orientation)
         )
+        # the anode tab, now measured from the other end, can land on the cathode's
+        layup._calculate_all_properties()  # fits the tabs, as the next edit would
+        return layup
 
     def _calculate_bulk_properties(self):
         self._calculate_height()

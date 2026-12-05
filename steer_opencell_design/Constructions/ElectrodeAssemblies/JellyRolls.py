@@ -2945,6 +2945,11 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
         # adjust the tape width range
         if hasattr(self, "_tape") and self._tape is not None:
             self._tape._set_width_range(self)
+            # as in the tape setter: no narrower than the foil, centred between the tabs
+            if self._tape._width < self._tape._width_range[0]:
+                self._tape.width = self._tape._width_range[0] * M_TO_MM
+            y = self._get_cathode_tab_y_position() + self._get_anode_tab_y_position()
+            self._tape.datum = (0.0, y / 2 * M_TO_MM, 0.0)
 
     @height.setter
     @calculate_all_properties
