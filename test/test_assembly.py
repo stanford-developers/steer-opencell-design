@@ -643,6 +643,17 @@ class TestRoundJellyRoll(unittest.TestCase):
         # original_figure.show()
         # new_figure.show()
 
+    def test_the_tape_follows_a_wider_anode(self):
+        """A wider anode foil widens the tape and keeps it between the tabs."""
+        collector = self.my_jellyroll.layup.anode.current_collector
+        collector.width = 320
+        collector.propagate_changes()
+        roll = self.my_jellyroll
+        foil = roll.layup.anode.current_collector._y_foil_length
+        self.assertAlmostEqual(roll.tape._width, foil, places=9)
+        tabs = roll._get_cathode_tab_y_position() + roll._get_anode_tab_y_position()
+        self.assertAlmostEqual(roll.tape._datum[1], tabs / 2, places=9)
+
     def test_additional_wraps_setter(self):
         original_radius = self.my_jellyroll._radius
         original_cost = self.my_jellyroll._cost
