@@ -393,6 +393,7 @@ class _Layup(
                     self._bottom_separator = new_separator
                 else:
                     self._top_separator = new_separator
+                separator = new_separator
                 
             if separator._length < reference_electrode.current_collector._y_foil_length:
                 new_separator = deepcopy(separator)
@@ -413,6 +414,7 @@ class _Layup(
                     self._bottom_separator = new_separator
                 else:
                     self._top_separator = new_separator
+                separator = new_separator
                 
             if separator._width < reference_electrode.current_collector._y_foil_length:
                 new_separator = deepcopy(separator)
@@ -432,6 +434,7 @@ class _Layup(
             new_anode_current_collector = deepcopy(anode_cc)
             new_anode_current_collector.x_foil_length = cathode_cc.x_foil_length
             self.anode.current_collector = new_anode_current_collector
+            anode_cc = new_anode_current_collector
             
         # Check if y_foil_length needs updating
         if anode_cc._y_foil_length < cathode_cc._y_foil_length:
