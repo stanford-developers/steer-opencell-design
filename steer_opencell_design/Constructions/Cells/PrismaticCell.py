@@ -10,7 +10,7 @@ from steer_opencell_design.Materials.Electrolytes import Electrolyte
 from steer_opencell_design.Constructions.Cells.Base import _Cell
 from steer_opencell_design.Utils.Ranges import shifted_range
 
-from steer_core.Decorators.General import calculate_all_properties, recalculate
+from steer_core.Decorators.General import calculate_all_properties
 from steer_core.Mixins.Propagation import propagating_setter
 from steer_core.Constants.Units import *
 
