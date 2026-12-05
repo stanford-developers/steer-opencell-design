@@ -3857,6 +3857,23 @@ class TestFromLoadedCell(unittest.TestCase):
         cell._irreversible_capacity = 0.0  # no first charge
         self.assertIsNone(cell.first_coulombic_efficiency)
 
+    def test_cell_type_conversions_keep_the_electrolyte_overfill(self):
+        """The overfill is a percent: each conversion keeps it, even at 100 %."""
+        cell = self.lithium_metal_cell  # 20 %
+        flat = ocd.FlatWoundJellyRoll.from_round_jelly_roll
+        cell.reference_electrode_assembly = flat(cell.reference_electrode_assembly)
+        self.assertAlmostEqual(cell.electrolyte_overfill, 20)
+        wound = ocd.WoundJellyRoll.from_flat_jelly_roll
+        cell.reference_electrode_assembly = wound(cell.reference_electrode_assembly)
+        self.assertAlmostEqual(cell.electrolyte_overfill, 20)
+        cell = ocd.PrismaticCell.from_database(
+            "NMC811 Stacked Prismatic Cell", table_name="cell_references"
+        )
+        cell.electrolyte.mass = cell.electrolyte.mass_range[1]  # 100 %, + float noise
+        cell.electrolyte.propagate_changes()
+        cell.encapsulation = ocd.PouchEncapsulation.from_prismatic(cell.encapsulation)
+        self.assertAlmostEqual(cell.electrolyte_overfill, 100)
+
     def test_radius_setter(self):
         import time
 

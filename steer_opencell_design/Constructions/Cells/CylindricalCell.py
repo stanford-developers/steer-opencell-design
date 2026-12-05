@@ -492,7 +492,7 @@ class CylindricalCell(_Cell):
             encapsulation=prismatic_encapsulation,
             electrolyte=self._electrolyte,
             operating_voltage_window=self._operating_voltage_window,
-            electrolyte_overfill=self._electrolyte_overfill,
+            electrolyte_overfill=round(self.electrolyte_overfill, 9),
             name=self._name,
         )
         
