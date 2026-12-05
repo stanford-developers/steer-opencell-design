@@ -1412,6 +1412,7 @@ class TestZFoldMonoLayer(unittest.TestCase):
             width=326,
         )
 
+        self.parts = {"anode": anode, "cathode": cathode, "separator": separator}
         self.zfoldmonolayer = ZFoldMonoLayer(
             anode=anode,
             cathode=cathode,
@@ -1434,6 +1435,14 @@ class TestZFoldMonoLayer(unittest.TestCase):
         self.assertAlmostEqual(
             self.zfoldmonolayer.anode.current_collector.tab_position, constructed, places=9
         )
+
+    def test_tabs_on_one_edge_are_built_as_given(self):
+        """Building mirrors the anode tab and back, past the cathode's tab when
+        both leave one edge: 1.3.3 kept it clear of that tab (250 -> 187 mm)."""
+        anode = ZFoldMonoLayer(
+            **self.parts, electrode_orientation=ElectrodeOrientation.LONGITUDINAL
+        ).anode.current_collector
+        self.assertAlmostEqual(anode.tab_position, 250, places=9)
 
     def test_width_and_height_setter(self):
 
@@ -1992,6 +2001,19 @@ class TestLayupPropagation(unittest.TestCase):
         # Should not raise - propagates CC -> Electrode -> Layup
         # Use layup's copy of cathode since that's what has the parent reference
         self.laminate.cathode.current_collector.propagate_changes()
+
+    def test_a_cathode_grown_both_ways_stays_covered(self):
+        """Separators and anode follow a cathode made longer and wider at once."""
+        collector = self.laminate.cathode.current_collector
+        collector.length, collector.width = 4600, 320
+        collector.propagate_changes()
+        cathode = self.laminate.cathode.current_collector
+        anode = self.laminate.anode.current_collector
+        for separator in (self.laminate.top_separator, self.laminate.bottom_separator):
+            self.assertGreaterEqual(separator._length, cathode._x_foil_length)
+            self.assertGreaterEqual(separator._width, cathode._y_foil_length)
+        self.assertGreaterEqual(anode._x_foil_length, cathode._x_foil_length)
+        self.assertGreaterEqual(anode._y_foil_length, cathode._y_foil_length)
 
 
 class TestAnodeFreeMonoLayer(unittest.TestCase):

@@ -1851,6 +1851,11 @@ class TestLaminateSheet(unittest.TestCase):
         self.assertEqual(len(thickness_range), 2)
         self.assertLessEqual(thickness_range[0], thickness_range[1])
 
+    def test_thickness_ranges_in_um(self):
+        """Pouch laminates are 100-200 µm thick, at most 300 µm."""
+        self.assertEqual(self.laminate_sheet.thickness_range, (100, 200))
+        self.assertEqual(self.laminate_sheet.thickness_hard_range, (0, 300))
+
     def test_areal_cost_setter(self):
         """Test that areal_cost setter works correctly."""
         original_areal_cost = self.laminate_sheet.areal_cost
@@ -2273,6 +2278,18 @@ class TestPouchTerminal(unittest.TestCase):
         self.assertNotEqual(new_mass, original_mass)
         # Cost should also change
         self.assertGreaterEqual(self.terminal.cost, 0)
+
+    def test_bulk_properties_recalculation_on_material_change(self):
+        """Test that mass and cost follow a new material at once."""
+        from steer_opencell_design.Components.Containers.Pouch import PouchTerminal
+
+        steel = PrismaticContainerMaterial(
+            name="Steel", density=7850, specific_cost=1.0, color="#808080"
+        )
+        self.terminal.material = steel
+        built = PouchTerminal(material=steel, width=10, length=30, thickness=1.0)
+        self.assertAlmostEqual(self.terminal.mass, built.mass, places=9)
+        self.assertAlmostEqual(self.terminal.cost, built.cost, places=9)
 
     def test_volume_calculation(self):
         """Test that volume is calculated correctly."""

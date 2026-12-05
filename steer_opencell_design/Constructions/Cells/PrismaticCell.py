@@ -10,7 +10,7 @@ from steer_opencell_design.Materials.Electrolytes import Electrolyte
 from steer_opencell_design.Constructions.Cells.Base import _Cell
 from steer_opencell_design.Utils.Ranges import shifted_range
 
-from steer_core.Decorators.General import calculate_all_properties, recalculate
+from steer_core.Decorators.General import calculate_all_properties
 from steer_core.Mixins.Propagation import propagating_setter
 from steer_core.Constants.Units import *
 
@@ -361,7 +361,7 @@ class PrismaticCell(_Cell):
         self._move_cell_dimension("width", value - self.width)
 
     @clipped_tab_length.setter
-    @recalculate("encapsulation_properties")
+    @calculate_all_properties
     def clipped_tab_length(self, value: float) -> None:
         """Set clipped tab length with validation.
         
@@ -573,7 +573,7 @@ class PrismaticCell(_Cell):
             encapsulation=cylindrical_encapsulation,
             electrolyte=self._electrolyte,
             operating_voltage_window=self._operating_voltage_window,
-            electrolyte_overfill=self._electrolyte_overfill,
+            electrolyte_overfill=round(self.electrolyte_overfill, 9),
             name=self._name,
         )
         

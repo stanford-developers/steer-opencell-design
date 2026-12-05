@@ -90,6 +90,14 @@ class TestPlotLayoutInvariants(unittest.TestCase):
         fig = self.cell.plot_capacity_curve()
         self.assertIn("Capacity Curves", fig.layout.title.text)
 
+    def test_no_capacity_guide_is_drawn_over_another(self):
+        """The capacity loss and irreversible capacity guides bracket the
+        reversible capacity; a reversible guide drew over the irreversible one."""
+        fig = self.cell.plot_capacity_curve()
+        guides = [t for t in fig.data if t.legendgroup == "guides"]
+        lines = {tuple(round(v, 9) for v in (*t.x, *t.y)) for t in guides}
+        self.assertEqual(len(lines), len(guides))
+
     def test_integrated_capacity_hover_uses_ah(self):
         trace = self.cell.integrated_capacity_area_trace
         self.assertIn("Ah", trace.hovertemplate)

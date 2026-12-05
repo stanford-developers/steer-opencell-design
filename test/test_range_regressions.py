@@ -257,6 +257,26 @@ class TestCoatingRanges(unittest.TestCase):
         )
 
 
+class TestReversibleCapacityRange(unittest.TestCase):
+    """The reported bug: after an irreversible capacity edit the reversible
+    capacity slider kept its old range, and every edit of it then failed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = _load("NMC811 Stacked Pouch Cell")
+
+    def test_range_follows_an_irreversible_capacity_edit(self):
+        cell = deepcopy(self.base)
+        cell.irreversible_capacity = cell.irreversible_capacity_range[0]
+        low, high = cell.reversible_capacity_range
+        self.assertLessEqual(low, cell.reversible_capacity + 1e-9)
+        self.assertGreaterEqual(high, cell.reversible_capacity - 1e-9)
+        for bound in (low, high):
+            copy = deepcopy(cell)
+            copy.reversible_capacity = bound
+            self.assertAlmostEqual(copy.reversible_capacity, bound, places=6)
+
+
 class TestOverhangsAndRatios(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

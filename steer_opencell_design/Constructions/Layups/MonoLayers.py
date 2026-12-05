@@ -269,7 +269,9 @@ class MonoLayer(_Layup):
         left, right, x, other, other_x = self._tab_frame(collector)
         low = left + TAB_EDGE_CLEARANCE + width / 2
         high = right - TAB_EDGE_CLEARANCE - width / 2
-        if self._tabs_share_an_edge():
+        # only once built (_tab_fit_armed): building mirrors the anode tab, a
+        # Z-fold there and back, and a clamp on the way would move it for good
+        if self._tabs_share_an_edge() and getattr(self, "_tab_fit_armed", True):
             clearance = TAB_GAP + (width + other._tab_width) / 2
             if x <= other_x:  # this tab is the left one: stay left of the other
                 high = min(high, other_x - clearance)
@@ -386,12 +388,15 @@ class MonoLayer(_Layup):
         separator.width = zfold_monolayer.anode.current_collector.x_foil_length + 4
         separator.length = zfold_monolayer.anode.current_collector.y_foil_length + 4
         
-        return cls(
+        layup = cls(
             cathode=deepcopy(zfold_monolayer.cathode),
             anode=deepcopy(zfold_monolayer.anode),
             separator=separator,
             electrode_orientation=deepcopy(zfold_monolayer.electrode_orientation)
         )
+        # the anode tab, now measured from the other end, can land on the cathode's
+        layup._calculate_all_properties()  # fits the tabs, as the next edit would
+        return layup
 
     def _calculate_bulk_properties(self):
         self._calculate_height()
