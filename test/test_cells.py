@@ -2520,6 +2520,14 @@ class TestStackedPrismaticCell(unittest.TestCase):
         self.assertGreater(max_length, 0)
         self.assertLess(max_length, 100)  # Reasonable upper bound
 
+    def test_clipped_tab_length_reaches_the_cell_at_once(self):
+        """A new clip changes the cell's mass and cost as a full recompute does."""
+        self.cell.clipped_tab_length = 2
+        mass, cost = self.cell.mass, self.cell.cost
+        self.cell._calculate_all_properties()
+        self.assertAlmostEqual(self.cell.mass, mass, places=6)
+        self.assertAlmostEqual(self.cell.cost, cost, places=6)
+
     def test_operating_voltage_window_setter(self):
         """Test setting operating voltage window updates energy calculations."""
         original_energy = self.cell.energy

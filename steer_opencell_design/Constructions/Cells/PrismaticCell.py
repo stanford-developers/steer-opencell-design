@@ -361,7 +361,7 @@ class PrismaticCell(_Cell):
         self._move_cell_dimension("width", value - self.width)
 
     @clipped_tab_length.setter
-    @recalculate("encapsulation_properties")
+    @calculate_all_properties
     def clipped_tab_length(self, value: float) -> None:
         """Set clipped tab length with validation.
         
