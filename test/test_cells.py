@@ -4633,5 +4633,14 @@ class TestPouchTabsFollowTheWidth(unittest.TestCase):
         reference.width = self.base.width
         self.assertAlmostEqual(cell.energy, reference.energy, places=9)
 
+    def test_made_stacked_the_tabs_are_fitted_at_once(self):
+        """A stacked layup measures the anode tab from the foil's other end, which
+        puts it on the cathode's here: the conversion fits the tabs, as the next
+        edit would."""
+        cell = deepcopy(self.base)
+        assembly = cell.reference_electrode_assembly
+        assembly.layup = ocd.MonoLayer.from_zfold_monolayer(assembly.layup)
+        self._check(cell)
+
 if __name__ == "__main__":
     unittest.main()
