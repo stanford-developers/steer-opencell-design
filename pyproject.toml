@@ -42,6 +42,8 @@ docs = [
     "mkdocs>=1.5",
     "mkdocs-material>=9.0",
     "mkdocstrings[python]>=0.24",
+    # 3.10 stops at mkdocstrings 1.0.6, which breaks on pymdown-extensions 12.2+
+    "pymdown-extensions<12.2; python_version < '3.11'",
 ]
 
 [tool.setuptools.dynamic]

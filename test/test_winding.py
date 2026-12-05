@@ -294,6 +294,7 @@ class TestWoundRolls(unittest.TestCase):
 
     def test_the_tape_lies_on_the_roll(self):
         roll = deepcopy(self.round)
+        roll._ensure_winding()  # a loaded roll winds when first needed
         winding = roll._winding
         tape_rows = winding.s > winding.strip_length
         self.assertTrue(np.any(tape_rows))
@@ -318,9 +319,17 @@ class TestWoundRolls(unittest.TestCase):
         self.assertGreater(roll.additional_tape_wraps, 0)
 
     def test_an_older_design_is_rewound_when_loaded(self):
-        """The reference cells were saved before 1.1.0: loading one re-winds
-        its roll, so its radius is the new model's, not the stored one."""
-        roll = deepcopy(self.round)
+        """A roll saved before schema version 5 re-winds as it loads, so its
+        radius is the new model's, not the stored one. (The reference cells were
+        such rolls until they were saved again on 1.3.3.)"""
+        import msgpack
+        from steer_core.Mixins.Serializer import SerializerMixin
+
+        payload = msgpack.unpackb(self.round.serialize(compress=False)[1:], raw=False)
+        payload["__schema_version__"] = 4
+        payload["_radius"] = 1.0  # stale: the re-wind measures it again
+        blob = b"\x00" + msgpack.packb(payload, use_bin_type=True)
+        roll = SerializerMixin.deserialize(blob)
         fresh = deepcopy(roll)
         fresh._calculate_all_properties()
         self.assertIsNotNone(getattr(roll, "_winding", None))
