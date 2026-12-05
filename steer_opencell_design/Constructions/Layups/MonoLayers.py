@@ -269,7 +269,9 @@ class MonoLayer(_Layup):
         left, right, x, other, other_x = self._tab_frame(collector)
         low = left + TAB_EDGE_CLEARANCE + width / 2
         high = right - TAB_EDGE_CLEARANCE - width / 2
-        if self._tabs_share_an_edge():
+        # only once built (_tab_fit_armed): building mirrors the anode tab, a
+        # Z-fold there and back, and a clamp on the way would move it for good
+        if self._tabs_share_an_edge() and getattr(self, "_tab_fit_armed", True):
             clearance = TAB_GAP + (width + other._tab_width) / 2
             if x <= other_x:  # this tab is the left one: stay left of the other
                 high = min(high, other_x - clearance)

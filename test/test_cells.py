@@ -4533,6 +4533,11 @@ class TestPouchTabsFollowTheWidth(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.base = ocd.PouchCell.from_database("NMC811 Stacked Pouch Cell", table_name="cell_references")
+        # its build script puts the anode tab at 230 mm; the copy saved on 1.3.3
+        # holds 259, where that engine's layup construction moved it
+        anode = cls.base.reference_electrode_assembly.layup.anode.current_collector
+        anode.tab_position = 230
+        anode.propagate_changes()
 
     def _tabs(self, cell):
         layup = cell.reference_electrode_assembly.layup

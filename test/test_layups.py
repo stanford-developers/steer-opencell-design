@@ -1412,6 +1412,7 @@ class TestZFoldMonoLayer(unittest.TestCase):
             width=326,
         )
 
+        self.parts = {"anode": anode, "cathode": cathode, "separator": separator}
         self.zfoldmonolayer = ZFoldMonoLayer(
             anode=anode,
             cathode=cathode,
@@ -1434,6 +1435,14 @@ class TestZFoldMonoLayer(unittest.TestCase):
         self.assertAlmostEqual(
             self.zfoldmonolayer.anode.current_collector.tab_position, constructed, places=9
         )
+
+    def test_tabs_on_one_edge_are_built_as_given(self):
+        """Building mirrors the anode tab and back, past the cathode's tab when
+        both leave one edge: 1.3.3 kept it clear of that tab (250 -> 187 mm)."""
+        anode = ZFoldMonoLayer(
+            **self.parts, electrode_orientation=ElectrodeOrientation.LONGITUDINAL
+        ).anode.current_collector
+        self.assertAlmostEqual(anode.tab_position, 250, places=9)
 
     def test_width_and_height_setter(self):
 
