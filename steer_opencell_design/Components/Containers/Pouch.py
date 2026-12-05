@@ -909,6 +909,7 @@ class PouchTerminal(
         return trace
 
     @material.setter
+    @calculate_all_properties
     @propagating_setter(deepcopy=True)
     def material(self, material: PrismaticContainerMaterial | CurrentCollectorMaterial | None) -> None:
         """Set material."""

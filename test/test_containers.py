@@ -2279,6 +2279,18 @@ class TestPouchTerminal(unittest.TestCase):
         # Cost should also change
         self.assertGreaterEqual(self.terminal.cost, 0)
 
+    def test_bulk_properties_recalculation_on_material_change(self):
+        """Test that mass and cost follow a new material at once."""
+        from steer_opencell_design.Components.Containers.Pouch import PouchTerminal
+
+        steel = PrismaticContainerMaterial(
+            name="Steel", density=7850, specific_cost=1.0, color="#808080"
+        )
+        self.terminal.material = steel
+        built = PouchTerminal(material=steel, width=10, length=30, thickness=1.0)
+        self.assertAlmostEqual(self.terminal.mass, built.mass, places=9)
+        self.assertAlmostEqual(self.terminal.cost, built.cost, places=9)
+
     def test_volume_calculation(self):
         """Test that volume is calculated correctly."""
         # Volume = width * length * height (in cm³)
