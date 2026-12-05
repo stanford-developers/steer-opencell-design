@@ -1851,6 +1851,11 @@ class TestLaminateSheet(unittest.TestCase):
         self.assertEqual(len(thickness_range), 2)
         self.assertLessEqual(thickness_range[0], thickness_range[1])
 
+    def test_thickness_ranges_in_um(self):
+        """Pouch laminates are 100-200 µm thick, at most 300 µm."""
+        self.assertEqual(self.laminate_sheet.thickness_range, (100, 200))
+        self.assertEqual(self.laminate_sheet.thickness_hard_range, (0, 300))
+
     def test_areal_cost_setter(self):
         """Test that areal_cost setter works correctly."""
         original_areal_cost = self.laminate_sheet.areal_cost

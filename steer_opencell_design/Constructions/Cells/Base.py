@@ -157,7 +157,6 @@ class _Cell(
         """Calculate all cell properties (bulk, electrochemical, and capacity ranges)."""
         self._calculate_bulk_properties()
         self._calculate_electrochemical_properties()
-        self._calculate_capacity_ranges()  # Cache ranges to avoid recalculation on property access
 
     def _clip_tabs(self) -> None:
         """Clip current collector tabs to ``self._clipped_tab_length``.
@@ -305,6 +304,7 @@ class _Cell(
         self._calculate_irreversible_capacity()
         self._calculate_capacity_loss()
         self._calculate_energy_properties()
+        self._calculate_capacity_ranges()  # voltage and capacity setters move them too
 
     def _calculate_curves(self) -> None:
         """Calculate all capacity curves for the cell."""
@@ -928,7 +928,6 @@ class _Cell(
                 traces.extend([
                     self.capacity_loss_guide_trace,
                     self.irreversible_capacity_guide_trace,
-                    self.reversible_capacity_guide_trace,
                 ])
             
             if show_operating_window:
@@ -1337,6 +1336,17 @@ class _Cell(
             geometric property of the current modelled discharge curve.
         """
         return self._capacity_loss * S_TO_H
+
+    @property
+    def first_coulombic_efficiency(self) -> Optional[float]:
+        """First Coulombic efficiency in %.
+
+        The first discharge over the first charge: :attr:`reversible_capacity`
+        over :attr:`irreversible_capacity`, so it moves with the operating
+        voltage window. None when there is no first charge to divide by.
+        """
+        rev, irr = self._reversible_capacity, self._irreversible_capacity
+        return rev / irr * FRACTION_TO_PERCENT if irr > 0 else None
 
     @property
     def capacity_loss_range(self) -> Tuple[float, float]:

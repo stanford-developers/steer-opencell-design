@@ -3845,6 +3845,18 @@ class TestFromLoadedCell(unittest.TestCase):
         self.assertIsNotNone(self.sodium_teardown.mass)
         self.assertIsNotNone(self.sodium_teardown.cost)
 
+    def test_first_coulombic_efficiency(self):
+        """First discharge over first charge in %, inside the voltage window."""
+        cell = self.lithium_metal_cell
+        fce = cell.first_coulombic_efficiency
+        expected = 100 * cell.reversible_capacity / cell.irreversible_capacity
+        self.assertAlmostEqual(fce, expected, places=9)
+        self.assertTrue(0 < fce <= 100)
+        cell.minimum_operating_voltage = cell.minimum_operating_voltage_range[1]
+        self.assertLess(cell.first_coulombic_efficiency, fce)
+        cell._irreversible_capacity = 0.0  # no first charge
+        self.assertIsNone(cell.first_coulombic_efficiency)
+
     def test_radius_setter(self):
         import time
 

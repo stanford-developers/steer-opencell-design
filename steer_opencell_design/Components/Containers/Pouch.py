@@ -475,7 +475,12 @@ class LaminateSheet(
     @property
     def thickness_range(self):
         """Valid thickness range in µm."""
-        return (0, 100)
+        return (100, 200)
+
+    @property
+    def thickness_hard_range(self):
+        """Hard limit thickness range in µm."""
+        return (0, 300)
 
     @property
     def top_down_coordinates(self):
