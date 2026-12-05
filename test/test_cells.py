@@ -3900,7 +3900,7 @@ class TestFromLoadedCell(unittest.TestCase):
         self.assertIsNotNone(new_cell.energy)
         self.assertIsNotNone(new_cell.mass)
         self.assertIsNotNone(new_cell.cost)
-        # The teardown was saved before 1.1.0, so it is re-wound as it loads and
+        # The teardown holds the new winding (a pre-1.1.0 save re-winds as it loads) and
         # the radius it keeps is the new model's (the old winding gave 51.81 Wh;
         # 1.1.0's ramps 51.73 Wh / 415.49 g, 1.1.1's 51.65 Wh / 414.98 g; layers
         # draped taut over steps, 1.2.0, leave less void).
