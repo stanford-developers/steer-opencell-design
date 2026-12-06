@@ -85,3 +85,6 @@ COLOR_GUIDE_MAX_VOLTAGE = "#ff7f0e"
 
 COLOR_ANODE_FREE = "#C0C0C0"
 """Curve color for anode-free electrodes (no formulation color available)."""
+
+COLOR_EXPERIMENTAL = "#7f7f7f"
+"""Marker color for a measured cell capacity curve (legible on light and dark)."""
