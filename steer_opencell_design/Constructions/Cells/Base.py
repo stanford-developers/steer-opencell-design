@@ -39,6 +39,7 @@ packaging logic.
 from steer_opencell_design.Constructions.ElectrodeAssemblies.Base import _ElectrodeAssembly
 from steer_opencell_design.Components.Containers.Base import _Container
 from steer_opencell_design.Utils.Constants import (
+    COLOR_EXPERIMENTAL,
     COLOR_FULL_CELL,
     COLOR_FULL_CELL_FILL,
     COLOR_GUIDE_CAPACITY_LOSS,
@@ -936,6 +937,7 @@ class _Cell(
                     self.maximum_voltage_guide_trace,
                 ])
 
+        traces.append(self.experimental_capacity_curve_trace)  # None without a curve
         # Filter out None traces (e.g. anode-free has no anode curve trace)
         traces = [t for t in traces if t is not None]
 
@@ -1424,6 +1426,28 @@ class _Cell(
         return self._format_curve_for_display(self._cathode_capacity_curve)
     
     @property
+    def experimental_capacity_curve(self) -> Optional[pd.DataFrame]:
+        """Measured cell capacity curve, for display only; None when none is set.
+
+        Returns
+        -------
+        pd.DataFrame or None
+            DataFrame with columns: Capacity (Ah), Voltage (V), Direction
+            ('charge' or 'discharge'), as it was set.
+        """
+        # cells saved before 1.6.0 have no curve
+        curve = getattr(self, "_experimental_capacity_curve", None)
+        if curve is None:
+            return None
+        return pd.DataFrame(
+            {
+                "Capacity (Ah)": curve[:, 0] * S_TO_H,
+                "Voltage (V)": curve[:, 1],
+                "Direction": np.where(curve[:, 2] == 1, "charge", "discharge"),
+            }
+        )
+
+    @property
     def capacity_curve_trace(self) -> go.Scatter:
         """Plotly trace for the full-cell capacity curve."""
 
@@ -1470,6 +1494,32 @@ class _Cell(
             line=dict(color=self._reference_electrode_assembly._layup._cathode.formulation.color, width=2, shape='spline'),
             customdata=self.cathode_capacity_curve["Direction"],
             hovertemplate="<b>Cathode</b><br>" + "Capacity: %{x:.2f} Ah<br>" + "Voltage: %{y:.3f} V<br>" + "Direction: %{customdata}<extra></extra>",
+        )
+
+    @property
+    def experimental_capacity_curve_trace(self) -> Optional[go.Scatter]:
+        """Plotly markers for the measured capacity curve; None when none is set.
+
+        Capacity counts up from 0 in each direction, so the discharge is drawn
+        back from the top of charge: the measured one, or the model's when the
+        curve has no charge.
+        """
+        curve = getattr(self, "_experimental_capacity_curve", None)
+        if curve is None:
+            return None
+        charge = curve[:, 2] == 1
+        top = curve[charge, 0].max() if charge.any() else self._irreversible_capacity
+        return go.Scatter(
+            x=np.where(charge, curve[:, 0], top - curve[:, 0]) * S_TO_H,
+            y=curve[:, 1],
+            mode="markers",
+            name="Experimental",
+            marker=dict(color=COLOR_EXPERIMENTAL, size=4),
+            customdata=np.where(charge, "charge", "discharge"),
+            hovertemplate=(
+                "<b>Experimental</b><br>Capacity: %{x:.2f} Ah<br>"
+                "Voltage: %{y:.3f} V<br>Direction: %{customdata}<extra></extra>"
+            ),
         )
 
     @property
@@ -1771,6 +1821,36 @@ class _Cell(
     def name(self, value: str) -> None:
         self.validate_string(value, "name")
         self._name = value
+
+    @experimental_capacity_curve.setter
+    def experimental_capacity_curve(self, curve: Optional[pd.DataFrame]) -> None:
+        # display data: undecorated, so setting it recomputes nothing
+        if curve is None:
+            self._experimental_capacity_curve = None
+            return
+        self.validate_pandas_dataframe(
+            curve,
+            "experimental_capacity_curve",
+            column_names=["Capacity (Ah)", "Voltage (V)"],
+        )
+        direction = np.full(len(curve), -1)  # no Direction column: a discharge
+        if "Direction" in curve.columns:
+            labels = curve["Direction"].astype(str).str.lower()
+            direction = labels.map({"charge": 1, "discharge": -1})
+        _curve = np.column_stack(
+            (
+                curve["Capacity (Ah)"].to_numpy(dtype=float) * H_TO_S,
+                curve["Voltage (V)"].to_numpy(dtype=float),
+                np.asarray(direction, dtype=float),  # an unknown label is NaN
+            )
+        )
+        if len(_curve) < 2 or not np.isfinite(_curve).all() or _curve[:, :2].min() < 0:
+            raise ValueError(
+                "experimental_capacity_curve needs at least 2 rows of finite, "
+                "non-negative 'Capacity (Ah)' and 'Voltage (V)', and a 'Direction' "
+                "of 'charge' or 'discharge'."
+            )
+        self._experimental_capacity_curve = _curve
 
     @operating_voltage_window.setter
     @recalculate("electrochemical_properties")
