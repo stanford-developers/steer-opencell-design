@@ -4771,6 +4771,7 @@ class TestExperimentalCapacityCurve(unittest.TestCase):
         self.assertEqual(trace.marker.color, COLOR_EXPERIMENTAL)
         self.assertIn("Ah", trace.hovertemplate)
         self.assertNotIn("mAh", trace.hovertemplate)
+        self.assertIsNone(trace.legendgroup)  # not hidden with the guides
         self.assertEqual(list(trace.customdata), self.curve["Direction"].tolist())
         # the discharge runs back from the measured top of charge: 20 down to 2 Ah
         q = np.linspace(0, 20, 11)

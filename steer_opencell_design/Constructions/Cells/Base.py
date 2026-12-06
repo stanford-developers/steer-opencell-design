@@ -1433,7 +1433,7 @@ class _Cell(
         -------
         pd.DataFrame or None
             DataFrame with columns: Capacity (Ah), Voltage (V), Direction
-            ('charge' or 'discharge'), as it was set.
+            ('charge' or 'discharge'), as it was set, to floating-point rounding.
         """
         # cells saved before 1.6.0 have no curve
         curve = getattr(self, "_experimental_capacity_curve", None)
