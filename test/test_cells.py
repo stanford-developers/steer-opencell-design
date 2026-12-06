@@ -4,6 +4,9 @@
 import unittest
 import warnings
 from copy import deepcopy
+from unittest.mock import patch
+import numpy as np
+import pandas as pd
 import steer_opencell_design as ocd
 from steer_core.Mixins.Serializer import SerializerMixin
 from steer_core.Constants.Units import UM_TO_CM, G_TO_mG, M_TO_MM
@@ -4646,6 +4649,155 @@ class TestPouchTabsFollowTheWidth(unittest.TestCase):
         assembly = cell.reference_electrode_assembly
         assembly.layup = ocd.MonoLayer.from_zfold_monolayer(assembly.layup)
         self._check(cell)
+
+
+class TestExperimentalCapacityCurve(unittest.TestCase):
+    """A measured capacity curve the cell carries for display only."""
+
+    def setUp(self):
+        self.cell = ocd.CylindricalCell.from_database(
+            table_name="cell_references", name="LFP Cylindrical Tabless Cell"
+        )
+        # one cycle as a cycler exports it: capacity counts up from 0 each way
+        q = np.linspace(0, 20, 11)
+        self.curve = pd.DataFrame(
+            {
+                "Capacity (Ah)": np.concatenate((q, 0.9 * q)),
+                "Voltage (V)": np.concatenate(
+                    (np.linspace(2.5, 3.6, 11), np.linspace(3.6, 2.5, 11))
+                ),
+                "Direction": ["charge"] * 11 + ["discharge"] * 11,
+            }
+        )
+
+    def test_round_trip(self):
+        """Stored as numbers in A·s; the getter gives back what was set."""
+        cell = self.cell
+        cell.experimental_capacity_curve = self.curve.assign(
+            Direction=self.curve["Direction"].str.title()  # any case
+        )
+        stored = cell._experimental_capacity_curve
+        self.assertEqual(stored.dtype, np.float64)
+        self.assertEqual(stored.shape, (22, 3))
+        np.testing.assert_allclose(stored[:, 0], self.curve["Capacity (Ah)"] * 3600)
+        np.testing.assert_array_equal(stored[:, 2], [1] * 11 + [-1] * 11)
+        pd.testing.assert_frame_equal(cell.experimental_capacity_curve, self.curve)
+        cell.experimental_capacity_curve = cell.experimental_capacity_curve
+        np.testing.assert_array_equal(cell._experimental_capacity_curve, stored)
+        # without a Direction column every row is a discharge
+        cell.experimental_capacity_curve = self.curve.drop(columns="Direction")
+        directions = cell.experimental_capacity_curve["Direction"]
+        self.assertEqual(directions.tolist(), ["discharge"] * 22)
+
+    def test_none_clears_it(self):
+        cell = self.cell
+        self.assertIsNone(cell.experimental_capacity_curve)  # saved before 1.6.0
+        cell.experimental_capacity_curve = self.curve
+        cell.experimental_capacity_curve = None
+        self.assertIsNone(cell.experimental_capacity_curve)
+        self.assertIsNone(cell._experimental_capacity_curve)
+
+    def test_each_invalid_curve_is_refused(self):
+        """A refused curve leaves the one already set."""
+        cell = self.cell
+        cell.experimental_capacity_curve = self.curve
+        with self.assertRaises(TypeError):
+            cell.experimental_capacity_curve = self.curve.to_dict("list")
+        capacity, voltage = self.curve["Capacity (Ah)"], self.curve["Voltage (V)"]
+        for case, bad in {
+            "no capacity": self.curve.drop(columns="Capacity (Ah)"),
+            "no voltage": self.curve.drop(columns="Voltage (V)"),
+            "one row": self.curve.iloc[:1],
+            "NaN": self.curve.assign(**{"Voltage (V)": np.nan}),
+            "infinite": self.curve.assign(**{"Capacity (Ah)": np.inf}),
+            "negative capacity": self.curve.assign(**{"Capacity (Ah)": -capacity}),
+            "negative voltage": self.curve.assign(**{"Voltage (V)": -voltage}),
+            "unknown direction": self.curve.assign(Direction="rest"),
+        }.items():
+            with self.subTest(case), self.assertRaises(ValueError):
+                cell.experimental_capacity_curve = bad
+        pd.testing.assert_frame_equal(cell.experimental_capacity_curve, self.curve)
+
+    def test_setting_it_changes_no_computed_result(self):
+        """Display data: setting it recomputes nothing and moves no result."""
+        cell = self.cell
+
+        def results():
+            return [
+                cell.mass,
+                cell.cost,
+                cell.energy,
+                cell.reversible_capacity,
+                cell.irreversible_capacity,
+                cell.capacity_loss,
+                cell.operating_voltage_window,
+                cell._capacity_curve.tolist(),
+                cell._cathode_capacity_curve.tolist(),
+                cell._anode_capacity_curve.tolist(),
+            ]
+
+        before = results()
+        with patch.object(cell, "_calculate_all_properties") as full:
+            with patch.object(cell, "_calculate_electrochemical_properties") as echem:
+                cell.experimental_capacity_curve = self.curve
+        full.assert_not_called()
+        echem.assert_not_called()
+        self.assertIsNotNone(cell._experimental_capacity_curve)
+        self.assertEqual(results(), before)
+
+    def test_save_copy_and_cell_type_conversion_keep_it(self):
+        self.cell.experimental_capacity_curve = self.curve
+        for kept in (
+            ocd.CylindricalCell.deserialize(self.cell.serialize()),
+            deepcopy(self.cell),
+        ):
+            pd.testing.assert_frame_equal(kept.experimental_capacity_curve, self.curve)
+        cell = ocd.PrismaticCell.from_database(
+            "NMC811 Stacked Prismatic Cell", table_name="cell_references"
+        )
+        cell.experimental_capacity_curve = self.curve
+        cell.encapsulation = ocd.PouchEncapsulation.from_prismatic(cell.encapsulation)
+        self.assertIs(type(cell), ocd.PouchCell)
+        pd.testing.assert_frame_equal(cell.experimental_capacity_curve, self.curve)
+
+    def test_the_trace_exists_only_with_a_curve(self):
+        from steer_opencell_design.Utils.Constants import COLOR_EXPERIMENTAL
+
+        cell = self.cell
+        self.assertIsNone(cell.experimental_capacity_curve_trace)
+        cell.experimental_capacity_curve = self.curve
+        trace = cell.experimental_capacity_curve_trace
+        self.assertEqual((trace.name, trace.mode), ("Experimental", "markers"))
+        self.assertEqual(trace.marker.color, COLOR_EXPERIMENTAL)
+        self.assertIn("Ah", trace.hovertemplate)
+        self.assertNotIn("mAh", trace.hovertemplate)
+        self.assertIsNone(trace.legendgroup)  # not hidden with the guides
+        self.assertEqual(list(trace.customdata), self.curve["Direction"].tolist())
+        # the discharge runs back from the measured top of charge: 20 down to 2 Ah
+        q = np.linspace(0, 20, 11)
+        np.testing.assert_allclose(trace.x, np.concatenate((q, 20 - 0.9 * q)))
+        np.testing.assert_allclose(trace.y, self.curve["Voltage (V)"])
+        # with no charge, back from the model's top of charge
+        discharge = self.curve.iloc[11:]
+        cell.experimental_capacity_curve = discharge.drop(columns="Direction")
+        x = cell.experimental_capacity_curve_trace.x
+        expected = cell.irreversible_capacity - discharge["Capacity (Ah)"]
+        np.testing.assert_allclose(x, expected)
+        cell.experimental_capacity_curve = None
+        self.assertIsNone(cell.experimental_capacity_curve_trace)
+
+    def test_plot_capacity_curve_draws_it_last_only_with_a_curve(self):
+        cell = self.cell
+        names = [trace.name for trace in cell.plot_capacity_curve().data]
+        self.assertEqual(len(names), 8)  # unchanged without a curve
+        cell.experimental_capacity_curve = self.curve
+        with_curve = [trace.name for trace in cell.plot_capacity_curve().data]
+        self.assertEqual(with_curve, names + ["Experimental"])
+        self.assertEqual(len(cell.plot_capacity_curve(include_guides=False).data), 5)
+        cell.experimental_capacity_curve = None
+        without = [trace.name for trace in cell.plot_capacity_curve().data]
+        self.assertEqual(without, names)
+
 
 if __name__ == "__main__":
     unittest.main()
