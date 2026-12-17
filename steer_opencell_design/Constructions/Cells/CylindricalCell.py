@@ -36,7 +36,7 @@ class CylindricalCell(_Cell):
         self,
         reference_electrode_assembly: WoundJellyRoll,
         encapsulation: CylindricalEncapsulation,
-        electrolyte: Electrolyte,
+        electrolyte: Optional[Electrolyte],
         operating_voltage_window: Tuple[float, float] = (None, None),
         electrolyte_overfill: float = 20,
         name: str = "Cylindrical Cell",
@@ -49,8 +49,9 @@ class CylindricalCell(_Cell):
             Electrochemical stack defining cell capacity and voltage behavior
         encapsulation : CylindricalEncapsulation
             Mechanical housing (canister, lid, terminals) defining external geometry
-        electrolyte : Electrolyte
-            Bulk electrolyte material with density and cost properties
+        electrolyte : Electrolyte or None
+            Liquid electrolyte with density and cost properties, or None for a
+            cell without one (solid-state)
         operating_voltage_window : Tuple[float, float]
             Operating voltage window (min_voltage, max_voltage) in volts
         electrolyte_overfill : float, optional

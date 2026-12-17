@@ -11,6 +11,18 @@ separator = ocd.Separator(
 )
 ```
 
+A `SolidElectrolyteSeparator` derives its material from a composition and porosity, and says how it is made:
+
+```python
+separator = ocd.SolidElectrolyteSeparator(
+    solid_electrolytes={lpscl: 97}, binders={binder: 3},
+    thickness=30,                    # μm
+    porosity=5,                      # %
+    deposition="coated_on_cathode",  # or "freestanding" (default)
+    width=77, length=192,            # mm
+)
+```
+
 ---
 
 ::: steer_opencell_design.Components.Separators

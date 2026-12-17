@@ -4799,5 +4799,252 @@ class TestExperimentalCapacityCurve(unittest.TestCase):
         self.assertEqual(without, names)
 
 
+def _sulfide_anode_free_stack(cathode_solid_electrolyte=True, n_layers=4):
+    """A punched stack: composite NMC811 cathode, coated Li6PS5Cl separator, Ag-C anode-free anode."""
+    nmc = ocd.CathodeMaterial.from_database("NMC811")
+    lpscl = ocd.SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+    pvdf = ocd.Binder(name="PVDF", density=1.78, specific_cost=10.0)
+    formulation = (
+        ocd.CathodeFormulation(active_materials={nmc: 75}, solid_electrolytes={lpscl: 23}, binders={pvdf: 2})
+        if cathode_solid_electrolyte
+        else ocd.CathodeFormulation(active_materials={nmc: 98}, binders={pvdf: 2})
+    )
+    cathode = ocd.Cathode(
+        formulation=formulation,
+        current_collector=ocd.PunchedCurrentCollector(
+            material=ocd.CurrentCollectorMaterial.from_database("Aluminum"),
+            width=50, height=60, tab_height=10, tab_width=15, tab_position=12, thickness=12,
+        ),
+        mass_loading=25,
+        porosity=8,
+    )
+    anode = ocd.Anode(
+        current_collector=ocd.PunchedCurrentCollector(
+            material=ocd.CurrentCollectorMaterial.from_database("Copper"),
+            width=52, height=62, tab_height=10, tab_width=15, tab_position=38, thickness=8,
+        ),
+        interlayer=ocd.Interlayer(
+            materials={ocd.InterlayerMaterial(name="Silver", density=10.49, specific_cost=900.0): 25,
+                       ocd.ConductiveAdditive(name="Carbon black", density=2.0, specific_cost=5.0): 75},
+            thickness=10,
+            porosity=40,
+        ),
+    )
+    separator = ocd.SolidElectrolyteSeparator(
+        solid_electrolytes={lpscl: 100}, thickness=30, deposition="coated_on_cathode", width=50, length=60
+    )
+    layup = ocd.MonoLayer(cathode=cathode, anode=anode, separator=separator)
+    return ocd.PunchedStack(layup=layup, n_layers=n_layers)
+
+
+def _pouch_encapsulation():
+    aluminum = ocd.PrismaticContainerMaterial.from_database("Aluminum")
+    return ocd.PouchEncapsulation(
+        top_laminate=ocd.LaminateSheet(areal_cost=0.06, density=1.4, thickness=150),
+        bottom_laminate=ocd.LaminateSheet(areal_cost=0.06, density=1.4, thickness=150),
+        cathode_terminal=ocd.PouchTerminal(material=aluminum, width=10, length=10, thickness=0.1),
+        anode_terminal=ocd.PouchTerminal(material=aluminum, width=10, length=10, thickness=0.1),
+    )
+
+
+def _solid_state_pouch(electrolyte=None, **stack_kwargs):
+    return ocd.PouchCell(
+        reference_electrode_assembly=_sulfide_anode_free_stack(**stack_kwargs),
+        n_electrode_assembly=1,
+        encapsulation=_pouch_encapsulation(),
+        electrolyte=electrolyte,
+        clipped_tab_length=3,
+        name="Sulfide anode-free pouch",
+    )
+
+
+def _ionic_warnings(caught):
+    return [w for w in caught if issubclass(w.category, ocd.IonicPathwayWarning)]
+
+
+class TestSolidStateCell(unittest.TestCase):
+    """A cell without liquid electrolyte (electrolyte=None) and the ionic pathway check."""
+
+    def setUp(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.cell = _solid_state_pouch()
+        self.construction_warnings = _ionic_warnings(caught)
+        self.liquid = ocd.Electrolyte(name="1M LiPF6 in EC:DMC", density=1.2, specific_cost=10.0)
+
+    def test_no_electrolyte_in_mass_or_cost(self):
+        self.assertIsNone(self.cell.electrolyte)
+        self.assertNotIn("Electrolyte", self.cell.mass_breakdown)
+        self.assertNotIn("Electrolyte", self.cell.cost_breakdown)
+        assemblies = sum(assembly._mass for assembly in self.cell._electrode_assemblies)
+        self.assertAlmostEqual(self.cell._mass, assemblies + self.cell._encapsulation._mass, places=15)
+        self.assertGreater(self.cell.energy, 0)
+
+    def test_the_pathway_runs_through_solids(self):
+        self.assertEqual(self.construction_warnings, [])
+        self.assertEqual(self.cell.electrolyte_system, "solid")
+        self.assertTrue(self.cell.ionic_pathway_complete)
+        self.assertEqual(
+            self.cell.ionic_pathway,
+            {
+                "cathode coating": "solid (Li6PS5Cl)",
+                "separator": "solid (Li6PS5Cl)",
+                "anode coating": "not required (anode-free)",
+            },
+        )
+
+    def test_a_cathode_without_a_conductor_warns(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            cell = _solid_state_pouch(cathode_solid_electrolyte=False)
+        messages = [str(w.message) for w in _ionic_warnings(caught)]
+        self.assertTrue(messages)
+        self.assertIn("cathode coating", messages[0])
+        self.assertIn("give the cell a liquid electrolyte", messages[0])
+        self.assertEqual(cell.ionic_pathway["cathode coating"], "none")
+        self.assertFalse(cell.ionic_pathway_complete)
+
+    def test_a_metal_anode_needs_no_conductor(self):
+        """An anode coating of active material alone (e.g. lithium foil) conducts through itself."""
+        lithium = ocd.AnodeMaterial(
+            name="Lithium Metal",
+            specific_capacity_curves=pd.DataFrame({
+                "specific_capacity": [0, 3000, 3000, 0],
+                "voltage": [0, 0.001, 0.001, 0],
+                "direction": ["charge", "charge", "discharge", "discharge"],
+            }),
+            density=0.534, specific_cost=100, reference="Li/Li+",
+        )
+        layup = self.cell.reference_electrode_assembly.layup
+        anode = ocd.Anode(
+            formulation=ocd.AnodeFormulation(active_materials={lithium: 100}),
+            current_collector=deepcopy(layup.anode.current_collector),
+            mass_loading=1.0,
+            porosity=1,  # not quite dense: the rule is the composition, not the porosity
+        )
+        layup.anode = anode
+        layup.propagate_changes()
+        self.assertEqual(self.cell.ionic_pathway["anode coating"], "not required (active material only)")
+        self.assertTrue(self.cell.ionic_pathway_complete)
+
+    def test_a_dense_composite_anode_needs_a_conductor(self):
+        graphite = ocd.AnodeMaterial.from_database("Synthetic Graphite")
+        layup = self.cell.reference_electrode_assembly.layup
+        layup.anode = ocd.Anode(
+            formulation=ocd.AnodeFormulation(
+                active_materials={graphite: 95}, binders={ocd.Binder(name="PVDF", density=1.78, specific_cost=10.0): 5}
+            ),
+            current_collector=deepcopy(layup.anode.current_collector),
+            mass_loading=10,
+            porosity=0,
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            layup.propagate_changes()
+        self.assertEqual(self.cell.ionic_pathway["anode coating"], "none")
+        self.assertTrue(_ionic_warnings(caught))
+
+    def test_strict_mode_raises(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ocd.IonicPathwayWarning)
+            with self.assertRaises(ocd.IonicPathwayWarning):
+                _solid_state_pouch(cathode_solid_electrolyte=False)
+
+    def test_a_liquid_added_later_fills_the_pores(self):
+        self.cell.electrolyte = self.liquid
+        self.assertEqual(self.cell.electrolyte_system, "hybrid")
+        self.assertEqual(self.cell.ionic_pathway["cathode coating"], "solid (Li6PS5Cl) + liquid")
+        expected = self.cell._pore_volume * 1e6 * (1 + self.cell.electrolyte_overfill / 100)  # cm³
+        self.assertAlmostEqual(self.cell.electrolyte.volume, expected, places=10)
+        self.assertIn("Electrolyte", self.cell.mass_breakdown)
+
+        self.cell.electrolyte = None
+        self.assertEqual(self.cell.electrolyte_system, "solid")
+        self.assertNotIn("Electrolyte", self.cell.mass_breakdown)
+
+    def test_a_liquid_set_back_keeps_the_overfill(self):
+        """Adding a liquid to a cell without one fills its pores with the cell's overfill,
+        whatever volume the liquid object carries from an earlier cell."""
+        self.cell.electrolyte = self.liquid
+        overfill = self.cell.electrolyte_overfill
+        self.cell.electrolyte = None
+        cathode = self.cell.reference_electrode_assembly.layup.cathode
+        cathode.porosity = 20
+        cathode.propagate_changes()
+        self.cell.electrolyte = self.liquid
+        self.assertAlmostEqual(self.cell.electrolyte_overfill, overfill, places=10)
+
+    def test_a_liquid_with_no_pores_to_fill_conducts_nowhere(self):
+        layup = self.cell.reference_electrode_assembly.layup
+        layup.cathode.porosity = 0
+        layup.cathode.propagate_changes()
+        separator = layup.separator
+        separator.porosity = 0
+        separator.propagate_changes()
+        self.cell.electrolyte = self.liquid
+        self.assertEqual(self.cell.electrolyte_system, "solid")
+
+    def test_serialization_round_trip(self):
+        restored = ocd.PouchCell.deserialize(self.cell.serialize())
+        self.assertEqual(restored, self.cell)
+        self.assertIsNone(restored.electrolyte)
+        self.assertEqual(restored.electrolyte_system, "solid")
+
+    def test_liquid_reference_cells(self):
+        pouch = ocd.PouchCell.from_database("NMC811 Stacked Pouch Cell", table_name="cell_references")
+        self.assertEqual(pouch.electrolyte_system, "liquid")
+        self.assertEqual(set(pouch.ionic_pathway.values()), {"liquid"})
+        roll = ocd.CylindricalCell.from_database("NMC811 Cylindrical Tabbed Cell", table_name="cell_references")
+        self.assertEqual(
+            list(roll.ionic_pathway), ["cathode coating", "bottom separator", "top separator", "anode coating"]
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            pouch._calculate_all_properties()
+            roll._calculate_all_properties()
+        self.assertEqual(_ionic_warnings(caught), [])
+
+
+class TestFlexFrameCellElectrolyte(unittest.TestCase):
+    """FlexFrameCell takes electrolyte= (None allowed), and catholyte= as its old name."""
+
+    def setUp(self):
+        self.stack = _sulfide_anode_free_stack(n_layers=2)
+        frame = ocd.FlexFrame(
+            material=ocd.FlexFrameMaterial(name="PEEK", density=1.3, specific_cost=12),
+            width=70, height=90, border_thickness=2, cutout_height=78, thickness=4,
+        )
+        terminal = ocd.PouchTerminal(
+            material=ocd.PrismaticContainerMaterial.from_database("Aluminum"), thickness=0.1, width=10, length=10
+        )
+        self.encapsulation = ocd.FlexFrameEncapsulation(
+            flex_frame=frame, cathode_terminal=terminal, anode_terminal=terminal,
+            laminate_sheet=ocd.LaminateSheet(areal_cost=0.02, density=1.18, thickness=150),
+        )
+        self.gel = ocd.Electrolyte(name="gel catholyte", density=1.18, specific_cost=20.0)
+
+    def _cell(self, **electrolyte):
+        return ocd.FlexFrameCell(
+            reference_electrode_assembly=self.stack, encapsulation=self.encapsulation,
+            clipped_tab_length=8, **electrolyte,
+        )
+
+    def test_without_electrolyte(self):
+        cell = self._cell(electrolyte=None)
+        self.assertEqual(cell.electrolyte_system, "solid")
+        self.assertNotIn("Electrolyte", cell.mass_breakdown)
+
+    def test_catholyte_is_the_old_name(self):
+        by_old_name = self._cell(catholyte=self.gel)
+        by_new_name = self._cell(electrolyte=deepcopy(self.gel))
+        self.assertEqual(by_old_name.electrolyte.name, "gel catholyte")
+        self.assertAlmostEqual(by_old_name.mass, by_new_name.mass, places=12)
+
+    def test_electrolyte_defaults_to_none_and_is_given_once(self):
+        self.assertIsNone(self._cell().electrolyte)
+        with self.assertRaises(TypeError):
+            self._cell(electrolyte=deepcopy(self.gel), catholyte=self.gel)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -37,7 +37,7 @@ class PrismaticCell(_Cell):
         reference_electrode_assembly: FlatWoundJellyRoll | ZFoldStack | PunchedStack,
         n_electrode_assembly: int,
         encapsulation: PrismaticEncapsulation,
-        electrolyte: Electrolyte,
+        electrolyte: Optional[Electrolyte],
         operating_voltage_window: Tuple[float, float] = (None, None),
         clipped_tab_length: float = None,
         electrolyte_overfill: float = 20,
@@ -53,8 +53,9 @@ class PrismaticCell(_Cell):
             Number of parallel electrode assemblies
         encapsulation : PrismaticEncapsulation
             Mechanical housing (canister, lid, terminals) defining external geometry
-        electrolyte : Electrolyte
-            Bulk electrolyte material with density and cost properties
+        electrolyte : Electrolyte or None
+            Liquid electrolyte with density and cost properties, or None for a
+            cell without one (solid-state)
         operating_voltage_window : Tuple[float, float]
             Operating voltage window (min_voltage, max_voltage) in volts
         clipped_tab_length : float, optional

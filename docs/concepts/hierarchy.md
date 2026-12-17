@@ -19,6 +19,8 @@ Raw materials and electrode formulations — the foundation of every cell.
 | `ConductiveAdditive` | Conductive additives (e.g., carbon black, Super P) |
 | `CathodeFormulation` / `AnodeFormulation` | Blended electrode formulations with weight fractions |
 | `Electrolyte` | Liquid electrolyte materials |
+| `SolidElectrolyte` | Solid ion conductors (e.g., Li6PS5Cl), in a composite electrode or a solid-electrolyte separator |
+| `InterlayerMaterial` | Materials of an anode interlayer (e.g., silver) |
 | `SeparatorMaterial` | Separator base material with porosity |
 | `CurrentCollectorMaterial` | Metal foil material for current collectors |
 | `TapeMaterial` | Adhesive tape for winding termination |
@@ -35,6 +37,8 @@ Physical parts built from materials.
 |---|---|
 | `Cathode` / `Anode` | Electrodes combining a formulation, current collector, and coating parameters |
 | `Separator` | Porous separator membrane |
+| `SolidElectrolyteSeparator` | Solid-electrolyte separator, freestanding or coated on the cathode |
+| `Interlayer` | Inert layer on an anode-free anode's collector (e.g., Ag-C) |
 | `NotchedCurrentCollector` | Notched foil for tabless wound cells |
 | `TabWeldedCurrentCollector` | Foil with welded tab strips |
 | `TablessCurrentCollector` | Continuous foil with edge connections |
