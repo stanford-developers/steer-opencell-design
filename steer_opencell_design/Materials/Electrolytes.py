@@ -94,3 +94,54 @@ class Electrolyte(_VolumedMaterialMixin, _Material):
             self._mass_range[1] * KG_TO_G,
         )
 
+
+
+class SolidElectrolyte(_VolumedMaterialMixin, _Material):
+    """
+    Solid ion conductor, such as the sulfide argyrodite Li6PS5Cl.
+
+    It conducts ions through a layer of a solid-state cell: as the catholyte in a
+    composite electrode (a formulation's ``solid_electrolytes``) or as the body
+    of a solid-electrolyte separator.
+    """
+
+    _table_name = "solid_electrolyte_materials"
+
+    def __init__(
+            self,
+            name: str,
+            density: float,
+            specific_cost: float,
+            color: str = "#B8C4A0",
+            *,
+            volume=None,
+            mass=None,
+            **kwargs,
+        ):
+        """
+        Initialize a solid electrolyte material.
+
+        Parameters
+        ----------
+        name : str
+            Name of the solid electrolyte (e.g., "Li6PS5Cl").
+        density : float
+            Density of the solid electrolyte in g/cm³.
+        specific_cost : float
+            Specific cost of the solid electrolyte in $/kg.
+        color : str, optional
+            Hex color string for visualization (default: "#B8C4A0").
+        volume : float or None, optional
+            Initial volume in cm³.
+        mass : float or None, optional
+            Initial mass in g.
+        """
+        super().__init__(
+            name=name,
+            density=density,
+            specific_cost=specific_cost,
+            color=color,
+            volume=volume,
+            mass=mass,
+            **kwargs,
+        )

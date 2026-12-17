@@ -63,10 +63,11 @@ ranges.
 ``Anode(formulation=None, ...)`` with a ``V = 0`` voltage proxy and
 ``layup.np_ratio = inf``.  ``mass_loading`` and ``calender_density`` describe a
 coating, so they must be omitted when ``formulation`` is None and are required
-when it is not.  Only an ``Anode`` may be formulation-free.
+when it is not (``porosity`` may stand in for ``calender_density``: give one of
+the two).  Only an ``Anode`` may be formulation-free.
 """
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.
@@ -77,7 +78,7 @@ _register_tables()
 from .Materials.ActiveMaterials import CathodeMaterial, AnodeMaterial
 from .Materials.Binders import Binder
 from .Materials.ConductiveAdditives import ConductiveAdditive
-from .Materials.Electrolytes import Electrolyte
+from .Materials.Electrolytes import Electrolyte, SolidElectrolyte
 from .Materials.Other import TapeMaterial, SeparatorMaterial, CurrentCollectorMaterial, PrismaticContainerMaterial, LaminateMaterial, InsulationMaterial, FlexFrameMaterial
 
 # import formulations
