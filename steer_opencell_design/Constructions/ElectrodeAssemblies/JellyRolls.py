@@ -2196,11 +2196,11 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
 
     @property
     def anode_a_side_coating_spiral_trace(self) -> Optional[go.Scatter]:
-        if self._layup._anode._is_anode_free:  # anode-free: no coating to visualise
+        if self._layup._anode._a_side_coating_coordinates is None:  # bare anode-free: no coating
             return None
         return self._format_spiral_trace(
             "anode_a_side_coating_spiral",
-            self._layup._anode.formulation._color,
+            self._layup._anode._coating_color,
             f"Anode a-side Coating",
         )
 
@@ -2214,11 +2214,11 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
 
     @property
     def anode_b_side_coating_spiral_trace(self) -> Optional[go.Scatter]:
-        if self._layup._anode._is_anode_free:
+        if self._layup._anode._a_side_coating_coordinates is None:
             return None
         return self._format_spiral_trace(
             "anode_b_side_coating_spiral",
-            self._layup._anode.formulation._color,
+            self._layup._anode._coating_color,
             f"Anode b-side Coating",
         )
 
@@ -2270,11 +2270,11 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
 
     @property
     def anode_a_side_coating_extruded_spiral_trace(self) -> Optional[go.Scatter]:
-        if self._layup._anode._is_anode_free:
+        if self._layup._anode._a_side_coating_coordinates is None:
             return None
         return self._format_extruded_spiral_trace(
             "anode_a_side_coating_extruded_spiral",
-            self._layup._anode._formulation._color,
+            self._layup._anode._coating_color,
             f"Anode a-side Coating",
         )
 
@@ -2288,11 +2288,11 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
 
     @property
     def anode_b_side_coating_extruded_spiral_trace(self) -> Optional[go.Scatter]:
-        if self._layup._anode._is_anode_free:
+        if self._layup._anode._a_side_coating_coordinates is None:
             return None
         return self._format_extruded_spiral_trace(
             "anode_b_side_coating_extruded_spiral",
-            self._layup._anode.formulation._color,
+            self._layup._anode._coating_color,
             f"Anode b-side Coating",
         )
 
@@ -2387,7 +2387,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
     @property
     def anode_b_side_coating_top_down_trace(self) -> Optional[go.Scatter]:
         """Get anode b-side coating trace for top-down view."""
-        if self._layup._anode._is_anode_free:
+        if self._layup._anode._a_side_coating_coordinates is None:
             return None
         if "anode_b_side_coating" not in self._component_top_down_coordinates:
             return None
@@ -2397,7 +2397,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             y=coords[:, 1] * M_TO_MM,
             mode="lines",
             fill="toself",
-            fillcolor=self._layup._anode._formulation._color,
+            fillcolor=self._layup._anode._coating_color,
             line=dict(color="black", width=0.5),
             name="Anode b-side Coating",
         )
@@ -2421,7 +2421,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
     @property
     def anode_a_side_coating_top_down_trace(self) -> Optional[go.Scatter]:
         """Get anode a-side coating trace for top-down view."""
-        if self._layup._anode._is_anode_free:
+        if self._layup._anode._a_side_coating_coordinates is None:
             return None
         if "anode_a_side_coating" not in self._component_top_down_coordinates:
             return None
@@ -2431,7 +2431,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             y=coords[:, 1] * M_TO_MM,
             mode="lines",
             fill="toself",
-            fillcolor=self._layup._anode._formulation._color,
+            fillcolor=self._layup._anode._coating_color,
             line=dict(color="black", width=0.5),
             name="Anode a-side Coating",
         )
@@ -2579,7 +2579,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
     @property
     def anode_b_side_coating_right_left_trace(self) -> Optional[go.Scatter]:
         """Get anode b-side coating trace for right-left view."""
-        if self._layup._anode._is_anode_free:
+        if self._layup._anode._a_side_coating_coordinates is None:
             return None
         if "anode_b_side_coating" not in self._component_right_left_coordinates:
             return None
@@ -2589,7 +2589,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             y=coords[:, 1] * M_TO_MM,
             mode="lines",
             fill="toself",
-            fillcolor=self._layup._anode._formulation._color,
+            fillcolor=self._layup._anode._coating_color,
             line=dict(color="black", width=0.5),
             name="Anode b-side Coating",
         )
@@ -2613,7 +2613,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
     @property
     def anode_a_side_coating_right_left_trace(self) -> Optional[go.Scatter]:
         """Get anode a-side coating trace for right-left view."""
-        if self._layup._anode._is_anode_free:
+        if self._layup._anode._a_side_coating_coordinates is None:
             return None
         if "anode_a_side_coating" not in self._component_right_left_coordinates:
             return None
@@ -2623,7 +2623,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             y=coords[:, 1] * M_TO_MM,
             mode="lines",
             fill="toself",
-            fillcolor=self._layup._anode._formulation._color,
+            fillcolor=self._layup._anode._coating_color,
             line=dict(color="black", width=0.5),
             name="Anode a-side Coating",
         )

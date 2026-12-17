@@ -308,14 +308,15 @@ class _Stack(_ElectrodeAssembly):
             (cathodes, '_b_side_coating_coordinates', "Cathode B Side", lambda c: c._formulation._color),
         ]
 
-        # Only add anode coating traces if the anode has a formulation
-        if not self._layup._anode._is_anode_free:
-            trace_configs.append((anodes, '_a_side_coating_coordinates', "Anode A Side", lambda a: a._formulation._color))
+        # Only add anode coating traces if the anode has a coating (a formulation,
+        # or an anode-free anode's interlayer)
+        if self._layup._anode._a_side_coating_coordinates is not None:
+            trace_configs.append((anodes, '_a_side_coating_coordinates', "Anode A Side", lambda a: a._coating_color))
 
         trace_configs.append((anodes, '_current_collector._foil_coordinates', "Anode Current Collector", lambda a: a._current_collector._material._color))
 
-        if not self._layup._anode._is_anode_free:
-            trace_configs.append((anodes, '_b_side_coating_coordinates', "Anode B Side", lambda a: a._formulation._color))
+        if self._layup._anode._a_side_coating_coordinates is not None:
+            trace_configs.append((anodes, '_b_side_coating_coordinates', "Anode B Side", lambda a: a._coating_color))
 
         trace_configs.append((separators, '_coordinates', "Separator", lambda s: s._material._color))
         
