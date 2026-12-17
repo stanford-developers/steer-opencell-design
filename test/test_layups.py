@@ -2490,6 +2490,15 @@ class TestSolidElectrolyteSeparatorLayups(unittest.TestCase):
         self.assertFalse(layup._separator_coated_on_cathode)
         self.assertAlmostEqual(layup.separator.width_range[0], 52, places=10)
 
+    def test_a_deposition_change_resizes_the_ranges(self):
+        layup = self._monolayer("freestanding")
+        self.assertAlmostEqual(layup.separator.width_range[0], 52, places=10)
+        separator = layup.separator
+        separator.deposition = "coated_on_cathode"
+        separator.propagate_changes()
+        self.assertAlmostEqual(layup.separator.width_range[0], 50, places=10)
+        self.assertTrue(layup._separator_coated_on_cathode)
+
     def test_z_fold_refuses_a_solid_electrolyte_separator(self):
         cathode, anode, separator = _ssb_monolayer_parts("freestanding")
         with self.assertRaisesRegex(TypeError, "cannot be folded"):
@@ -2543,6 +2552,16 @@ class TestSolidElectrolyteSeparatorLayups(unittest.TestCase):
         freestanding.anode = freestanding.anode
         self.assertAlmostEqual(coated.top_separator.length, 1000, places=10)
         self.assertGreaterEqual(freestanding.top_separator.length, 1100)
+
+        # each separator is sized by its own deposition
+        mixed = Laminate(
+            cathode=deepcopy(cathode), anode=deepcopy(anode),
+            top_separator=separator("freestanding"), bottom_separator=separator("coated_on_cathode"),
+        )
+        self.assertEqual(mixed.top_separator.width_range, freestanding.top_separator.width_range)
+        mixed.anode = mixed.anode
+        self.assertGreaterEqual(mixed.top_separator.length, 1100)
+        self.assertAlmostEqual(mixed.bottom_separator.length, 1000, places=10)
 
 
 if __name__ == "__main__":

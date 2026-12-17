@@ -14,6 +14,7 @@ from steer_materials.Base import _VolumedMaterialMixin
 
 from steer_opencell_design.Utils.Constants import MASS_FRACTION_SUM_TOLERANCE
 
+from copy import deepcopy
 from typing import Dict, Optional, Tuple
 import warnings
 
@@ -100,12 +101,15 @@ class Interlayer(ValidationMixin, DunderMixin, PropagationMixin, SerializerMixin
         if isinstance(materials, _VolumedMaterialMixin):
             # a member re-assigned by propagate_changes() after an edit: re-blend
             materials = self.materials
-        self.validate_type(materials, dict, "Interlayer materials")
-        if not materials:
-            raise ValueError("An interlayer needs at least one material.")
-        for material, fraction in materials.items():
-            self.validate_type(material, _VolumedMaterialMixin, "Interlayer material")
-            self.validate_percentage(fraction, f"Mass fraction for {material.name}")
+        else:
+            self.validate_type(materials, dict, "Interlayer materials")
+            if not materials:
+                raise ValueError("An interlayer needs at least one material.")
+            for material, fraction in materials.items():
+                self.validate_type(material, _VolumedMaterialMixin, "Interlayer material")
+                self.validate_percentage(fraction, f"Mass fraction for {material.name}")
+            # copied, so a material shared with another component keeps its parent there
+            materials = {deepcopy(material): fraction for material, fraction in materials.items()}
         for material in getattr(self, "_materials", {}):
             if material not in materials:
                 material._set_parent(None)

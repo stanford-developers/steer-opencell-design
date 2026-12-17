@@ -1125,7 +1125,9 @@ class _Electrode(
     @property
     def _coating_color(self) -> str:
         """Colour of the coating: the formulation's, or an anode-free anode's interlayer's."""
-        return self._interlayer._color if self._is_anode_free else self._formulation._color
+        if not self._is_anode_free:
+            return self._formulation._color
+        return self._interlayer._color if self._interlayer is not None else COLOR_ANODE_FREE
 
     @property
     def insulation_material(self) -> InsulationMaterial:

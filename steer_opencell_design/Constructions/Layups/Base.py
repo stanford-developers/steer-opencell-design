@@ -388,7 +388,7 @@ class _Layup(
 
     def _ensure_separator_coverage(self, separator: Separator, reference_electrode: Cathode, separator_name: str):
         """Ensure separator covers the reference electrode with thickness buffer."""
-        if isinstance(reference_electrode, Anode) and self._separator_coated_on_cathode:
+        if isinstance(reference_electrode, Anode) and separator.deposition == "coated_on_cathode":
             return  # a coating on the cathode need not cover the anode
         thickness_buffer = separator._thickness * M_TO_MM
         

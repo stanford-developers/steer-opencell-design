@@ -747,12 +747,26 @@ class TestSolidElectrolyteSeparator(unittest.TestCase):
 
     def test_member_edit_propagates(self):
         mass = self.separator.mass
-        self.lpscl.density = 2.0
-        self.lpscl.propagate_changes()
+        lpscl = next(iter(self.separator.solid_electrolytes))
+        lpscl.density = 2.0
+        lpscl.propagate_changes()
         self.assertGreater(self.separator.mass, mass)
-        self.binder.specific_cost = 100.0
-        self.binder.propagate_changes()
+        binder = next(iter(self.separator.binders))
+        binder.specific_cost = 100.0
+        binder.propagate_changes()
         self.assertAlmostEqual(self.separator.material.specific_cost, 0.97 * 50 + 0.03 * 100, places=10)
+
+    def test_members_are_copied(self):
+        """A material shared by two separators belongs to neither: each edits its own copy."""
+        other = SolidElectrolyteSeparator(solid_electrolytes={self.lpscl: 100}, thickness=25, width=50, length=60)
+        self.assertIsNot(next(iter(other.solid_electrolytes)), self.lpscl)
+        self.assertIsNone(self.lpscl._get_parent())
+        density = self.separator.material.density
+        member = next(iter(other.solid_electrolytes))
+        member.density = 2.5
+        member.propagate_changes()
+        self.assertAlmostEqual(other.material.density, 2.5, places=10)
+        self.assertAlmostEqual(self.separator.material.density, density, places=12)
 
     def test_validation(self):
         with self.assertRaises(ValueError):

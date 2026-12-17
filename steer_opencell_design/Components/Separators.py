@@ -631,14 +631,20 @@ class SolidElectrolyteSeparator(Separator):
         self._material._set_parent(self, "material")
 
     def _set_components(self, attribute: str, components, material_type, label: str) -> None:
-        """Validate and store one composition dict, then re-derive the material."""
+        """Validate and store one composition dict, then re-derive the material.
+
+        The members are copied, as ``Separator.material`` is, so a material shared
+        with another component is not re-parented away from it.
+        """
         if isinstance(components, material_type):
             # a member re-assigned by propagate_changes() after an edit: re-blend
             components = {material: fraction * 100 for material, fraction in getattr(self, attribute).items()}
-        self.validate_type(components, dict, label)
-        for material, fraction in components.items():
-            self.validate_type(material, material_type, label)
-            self.validate_percentage(fraction, f"Mass fraction for {material.name}")
+        else:
+            self.validate_type(components, dict, label)
+            for material, fraction in components.items():
+                self.validate_type(material, material_type, label)
+                self.validate_percentage(fraction, f"Mass fraction for {material.name}")
+            components = {deepcopy(material): fraction for material, fraction in components.items()}
         for material in getattr(self, attribute, {}):
             if material not in components:
                 material._set_parent(None)

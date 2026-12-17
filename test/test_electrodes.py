@@ -1703,6 +1703,15 @@ class TestAnodeInterlayer(unittest.TestCase):
         self.assertIs(restored.interlayer._get_parent(), restored)
         self.assertEqual(restored.interlayer._parent_attr_name, "interlayer")
 
+    def test_bare_anode_free_anodes_still_compare_equal(self):
+        self.assertEqual(deepcopy(self.bare), self.bare)
+        self.assertEqual(Anode.deserialize(self.bare.serialize()), self.bare)
+
+    def test_members_are_copied(self):
+        """The interlayer takes copies, so a material shared with another component keeps its parent."""
+        self.assertIsNone(self.carbon._get_parent())
+        self.assertFalse(any(material is self.carbon for material in self.interlayer.materials))
+
     def test_anode_saved_before_interlayers_loads(self):
         payload = self.bare._to_dict()
         payload.pop("_interlayer", None)
