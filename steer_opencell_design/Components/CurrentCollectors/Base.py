@@ -1299,10 +1299,6 @@ class _TabbedCurrentCollector(_CurrentCollector):
         self.validate_positive_float(tab_height, "tab_height")
         self._tab_height = float(tab_height) * MM_TO_M
 
-        # a shorter tab takes the coating on it down with it
-        if getattr(self, "_coated_tab_height", 0) > self._tab_height:
-            self._coated_tab_height = self._tab_height
-
     @coated_tab_height.setter
     @calculate_areas
     def coated_tab_height(self, coated_tab_height: float) -> None:
