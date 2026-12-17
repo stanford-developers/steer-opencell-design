@@ -80,6 +80,7 @@ class _Electrode(
         insulation_thickness: float = 0.0,
         name: str = "Electrode",
         datum: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        porosity: Optional[float] = None,
     ):
         """
         Initialize an object that represents an electrode.
@@ -95,15 +96,18 @@ class _Electrode(
         current_collector : _CurrentCollector
             The current collector used in the electrode.
         calender_density : float or None
-            The density of the electrode coating after calendering in g/cm^3.  Required
-            when a formulation is provided, and must be omitted when ``formulation``
-            is None.
+            The density of the electrode coating after calendering in g/cm^3.  When a
+            formulation is provided, give exactly one of ``calender_density`` and
+            ``porosity``; omit both when ``formulation`` is None.
         insulation_material : InsulationMaterial, optional
             The insulation material used in the electrode (default is None).
         insulation_thickness : float, optional
             The thickness of the insulation material in micrometers (default is 0.0).
         name : str, optional
             The name of the electrode (default is 'Electrode').
+        porosity : float or None
+            The porosity of the coating in %, the alternative to ``calender_density``
+            (``porosity = 1 - calender_density * specific volume``).
         ----------
         """
         self._update_properties = False
@@ -115,14 +119,17 @@ class _Electrode(
 
         self.name = name
 
-        self._validate_coating_inputs(formulation, mass_loading, calender_density)
+        self._validate_coating_inputs(formulation, mass_loading, calender_density, porosity)
 
         # Assign formulation first — setter handles None → sets _is_anode_free and zeroes
         # the coating state, so the None coating inputs are never assigned.
         self.formulation = formulation
         if not self._is_anode_free:
             self.mass_loading = mass_loading
-            self.calender_density = calender_density
+            if porosity is not None:
+                self.porosity = porosity  # sets the calender density it stands for
+            else:
+                self.calender_density = calender_density
 
         self.current_collector = current_collector
         self.datum = datum
@@ -152,19 +159,26 @@ class _Electrode(
         formulation: Optional[_ElectrodeFormulation],
         mass_loading: Optional[float],
         calender_density: Optional[float],
+        porosity: Optional[float] = None,
     ) -> None:
         """
         Check the coating inputs against whether a formulation was provided.
 
         ``mass_loading`` and ``calender_density`` describe a coating, so they are required
         when a formulation is given and meaningless when it is not (anode-free).
+        ``porosity`` is the calender density in another form, so it may stand in for
+        it, but not be given alongside it.
 
         Raises
         ------
         ValueError
             If the coating inputs are inconsistent with the formulation.
         """
-        coating_inputs = {"mass_loading": mass_loading, "calender_density": calender_density}
+        coating_inputs = {
+            "mass_loading": mass_loading,
+            "calender_density": calender_density,
+            "porosity": porosity,
+        }
 
         if formulation is None:
             if not self._allows_anode_free:
@@ -179,7 +193,17 @@ class _Electrode(
                 )
             return
 
-        missing = [name for name, value in coating_inputs.items() if value is None]
+        if calender_density is not None and porosity is not None:
+            raise ValueError(
+                "calender_density and porosity are the same input in two forms "
+                "(porosity = 1 - calender_density * specific volume); pass one of them."
+            )
+
+        missing = []
+        if mass_loading is None:
+            missing.append("mass_loading")
+        if calender_density is None and porosity is None:
+            missing.append("calender_density (or porosity)")
         if missing:
             raise ValueError(
                 f"{' and '.join(missing)} must be provided when a formulation is given."
@@ -1164,7 +1188,7 @@ class _Electrode(
 
     def _calender_density_limits(self, hard: bool) -> Tuple[float, float]:
         """The calender density's own limits in g/cm³, from the porosity range."""
-        porosity = self._POROSITY_HARD_LIMITS if hard else self._POROSITY_LIMITS
+        porosity = self._porosity_limits(hard)
         to_display = KG_TO_G / M_TO_CM**3
         return (
             ((1 - porosity[1] / 100) / self._formulation._specific_volume) * to_display,
@@ -1400,6 +1424,18 @@ class _Electrode(
     _POROSITY_HARD_LIMITS = (0, 80)
     _POROSITY_LIMITS = (0, 80)
 
+    def _porosity_limits(self, hard: bool) -> Tuple[float, float]:
+        """The porosity limits in %, before any control-mode coupling.
+
+        A composite coating, one with a solid electrolyte, is densified rather than
+        left porous for a liquid, so its soft range reaches down to a dense coating.
+        """
+        if hard:
+            return self._POROSITY_HARD_LIMITS
+        if self._formulation._solid_electrolytes:
+            return (0, self._POROSITY_LIMITS[1])
+        return self._POROSITY_LIMITS
+
     @property
     def porosity_range(self) -> Tuple[float, float]:
         """Get the allowable porosity range in %.
@@ -1419,7 +1455,7 @@ class _Electrode(
             return (0.0, 0.0)
         low, high = self._coating_trio_reach("calender_density", hard)
         own_low, own_high = self._calender_density_limits(hard)
-        limits = self._POROSITY_HARD_LIMITS if hard else self._POROSITY_LIMITS
+        limits = self._porosity_limits(hard)
         to_si = G_TO_KG / CM_TO_M**3
         volume = self._formulation._specific_volume
 
@@ -1731,6 +1767,7 @@ class Anode(_Electrode):
         insulation_material: InsulationMaterial = None,
         insulation_thickness: float = 0.0,
         name: str = "Anode",
+        porosity: Optional[float] = None,
     ):
         """
         Initialize an object that represents an anode.
@@ -1747,15 +1784,17 @@ class Anode(_Electrode):
         current_collector : _CurrentCollector
             The current collector used in the anode.
         calender_density : float or None
-            The density of the anode after calendering in g/cm^3.  Required
-            when a formulation is provided, and must be omitted when
-            ``formulation`` is None.
+            The density of the anode after calendering in g/cm^3.  When a
+            formulation is provided, give exactly one of ``calender_density``
+            and ``porosity``; omit both when ``formulation`` is None.
         insulation_material : InsulationMaterial, optional
             The insulation material used in the anode (default is None).
         insulation_thickness : float, optional
             The thickness of the insulation material in micrometers (default is 0.0).
         name : str, optional
             The name of the anode (default is 'Anode').
+        porosity : float or None
+            The porosity of the coating in %, the alternative to ``calender_density``.
         ----------
         """
         if current_collector is None:
@@ -1769,6 +1808,7 @@ class Anode(_Electrode):
             name=name,
             insulation_material=insulation_material,
             insulation_thickness=insulation_thickness,
+            porosity=porosity,
         )
 
         self._update_properties = True
@@ -1859,10 +1899,11 @@ class Cathode(_Electrode):
         formulation: CathodeFormulation,
         mass_loading: Optional[float],
         current_collector: _CurrentCollector,
-        calender_density: Optional[float],
+        calender_density: Optional[float] = None,
         insulation_material: InsulationMaterial = None,
         insulation_thickness: float = 0.0,
         name: str = "Cathode",
+        porosity: Optional[float] = None,
     ):
         """
         Initialize an object that represents a cathode.
@@ -1876,14 +1917,18 @@ class Cathode(_Electrode):
             The mass loading of the cathode in mg/cm².  Required.
         current_collector : _CurrentCollector
             The current collector used in the cathode.
-        calender_density : float
-            The density of the cathode after calendering in g/cm³.  Required.
+        calender_density : float or None
+            The density of the cathode after calendering in g/cm³.  Give exactly one
+            of ``calender_density`` and ``porosity``.
         insulation_material : InsulationMaterial, optional
             The insulation material used in the cathode (default is None).
         insulation_thickness : float, optional
             The thickness of the insulation in micrometers (default is 0.0).
         name : str, optional
             The name of the cathode (default is 'Cathode').
+        porosity : float or None
+            The porosity of the coating in %, the alternative to ``calender_density``
+            (a composite solid-state cathode is typically 5-15 %).
         """
         super().__init__(
             formulation=formulation,
@@ -1893,6 +1938,7 @@ class Cathode(_Electrode):
             name=name,
             insulation_material=insulation_material,
             insulation_thickness=insulation_thickness,
+            porosity=porosity,
         )
 
         self._update_properties = True

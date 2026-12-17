@@ -1,20 +1,28 @@
 # SPDX-FileCopyrightText: 2024-2026 Stanford University
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Electrode formulation definitions combining active materials, binders, and conductive additives.
+"""Electrode formulation definitions combining active materials, binders, conductive additives and solid electrolytes.
 
 Blending rule
 -------------
-A formulation is a list of (component, mass_fraction) pairs for three collections:
+A formulation is a list of (component, fraction) pairs for four collections:
 
 * ``active_materials`` — store or source lithium and contribute to capacity.
 * ``binders`` — mechanical/chemical support, non-capacity contributors.
 * ``conductive_additives`` — improve electronic conductivity, non-capacity contributors.
+* ``solid_electrolytes`` — conduct ions through a composite (solid-state)
+  electrode, non-capacity contributors.
 
-All mass fractions are internally stored in the range ``[0, 1]``. The public
+All fractions are internally stored in the range ``[0, 1]``. The public
 ``*_weight`` properties expose them as percentages (``[0, 100]``). The sum of
-all fractions across active materials, binders, and conductive additives must
-equal 1.0 within ``MASS_FRACTION_SUM_TOLERANCE`` (see ``Utils.Constants``).
+all fractions across the four collections must equal 1.0 within
+``MASS_FRACTION_SUM_TOLERANCE`` (see ``Utils.Constants``).
+
+The fractions are mass fractions unless the formulation's ``basis`` is
+``"volume"``: then every collection, getter and ``*_weight`` slot reads and
+writes volume fractions, the volume fractions are what is held when a
+component's density changes, and the mass fractions the rules below use are
+derived from them (``w_i = phi_i * rho_i / sum(phi_j * rho_j)``).
 
 Blended properties are computed with the following rules:
 
@@ -32,7 +40,8 @@ Indexed slot properties
 Each formulation exposes a fixed number of indexed slot properties
 (``active_material_1``, ``active_material_2``, ``active_material_3``,
 ``binder_1``, ``binder_2``, ``conductive_additive_1``,
-``conductive_additive_2``) that map to slots in the underlying dict. These
+``conductive_additive_2``, ``solid_electrolyte_1``, ``solid_electrolyte_2``)
+that map to slots in the underlying dict. These
 names are required by ``PropagationMixin`` — child objects store the name of
 their slot in ``_parent_attr_name`` and ``setattr(parent, attr_name, self)``
 is used to trigger recalculation up the tree.
@@ -55,6 +64,7 @@ from steer_core.Mixins.Propagation import PropagationMixin
 from steer_opencell_design.Materials.ActiveMaterials import _ActiveMaterial
 from steer_opencell_design.Materials.Binders import Binder
 from steer_opencell_design.Materials.ConductiveAdditives import ConductiveAdditive
+from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
 from steer_opencell_design.Materials.CapacityCurveUtils import calculate_specific_capacity_curve, calculate_capacity_curve
 from steer_opencell_design.Utils.Constants import (
     MASS_FRACTION_SUM_TOLERANCE,
@@ -103,6 +113,8 @@ class _ElectrodeFormulation(
         voltage_cutoff: Optional[float] = None,
         name: Optional[str] = "Electrode Formulation",
         *,
+        solid_electrolytes: Optional[Dict[SolidElectrolyte, float]] = None,
+        basis: str = "mass",
         mass: float = None,
         volume: float = None,
         **kwargs,
@@ -113,16 +125,22 @@ class _ElectrodeFormulation(
         Parameters
         ----------
         active_materials : Dict[_ActiveMaterial, float]
-            A dictionary where keys are instances of _ActiveMaterial and values are their mass fractions in percent
+            A dictionary where keys are instances of _ActiveMaterial and values are their fractions in percent
         binders : Optional[Dict[Binder, float]]
-            A dictionary where keys are instances of Binder and values are their mass fractions in percent
+            A dictionary where keys are instances of Binder and values are their fractions in percent
         conductive_additives : Optional[Dict[ConductiveAdditive, float]]
-            A dictionary where keys are instances of ConductiveAdditive and values are their mass fractions in percent
+            A dictionary where keys are instances of ConductiveAdditive and values are their fractions in percent
         voltage_cutoff : Optional[float]
             The maximum voltage for the half-cell curves. If not provided, it will be set to
             the maximum voltage from the active materials' voltage cutoff range.
         name : Optional[str]
             Name of the electrode formulation. Defaults to 'Electrode Formulation'.
+        solid_electrolytes : Optional[Dict[SolidElectrolyte, float]]
+            A dictionary where keys are instances of SolidElectrolyte (the catholyte of a
+            composite electrode) and values are their fractions in percent
+        basis : str
+            ``"mass"`` (default) or ``"volume"``: whether the fractions above are mass or
+            volume percentages. The basis is what is held when a density changes.
         mass : float
             Total mass of the electrode formulation. Defaults to None.
         volume : float
@@ -130,10 +148,12 @@ class _ElectrodeFormulation(
         """
         self._update_properties = False
         self._user_set_voltage_cutoff = False
+        self._basis = self._validate_basis(basis)
 
         self.active_materials = active_materials
         self.binders = binders
         self.conductive_additives = conductive_additives
+        self.solid_electrolytes = solid_electrolytes if solid_electrolytes is not None else {}
         self.voltage_cutoff = voltage_cutoff
         self.name = name
 
@@ -150,6 +170,21 @@ class _ElectrodeFormulation(
 
         self._check_formulation()
         self._calculate_all_properties()
+
+    @classmethod
+    def _from_dict(cls, data: dict):
+        obj = super()._from_dict(data)
+        # formulations saved before 1.7.0 have no solid electrolytes and are mass-based
+        obj.__dict__.setdefault("_solid_electrolytes", {})
+        obj.__dict__.setdefault("_basis", "mass")
+        return obj
+
+    @staticmethod
+    def _validate_basis(basis: str) -> str:
+        """Return *basis* as ``"mass"`` or ``"volume"``, or raise ``ValueError``."""
+        if basis not in ("mass", "volume"):
+            raise ValueError(f"basis must be 'mass' or 'volume'. Provided: {basis!r}.")
+        return basis
 
     def _clear_cached_data(self) -> None:
         
@@ -186,6 +221,10 @@ class _ElectrodeFormulation(
                 for i, material in enumerate(value.keys(), 1):
                     if hasattr(material, '_set_parent'):
                         material._set_parent(self, f"conductive_additive_{i}")
+            elif key == '_solid_electrolytes' and isinstance(value, dict):
+                for i, material in enumerate(value.keys(), 1):
+                    if hasattr(material, '_set_parent'):
+                        material._set_parent(self, f"solid_electrolyte_{i}")
             else:
                 # Default behavior for other attributes
                 attr_name = key[1:] if key.startswith('_') else key
@@ -350,17 +389,18 @@ class _ElectrodeFormulation(
         """
         Validate the electrode formulation to ensure it meets the required criteria.
         """
-        total_fraction = sum(self._active_materials.values()) + sum(self._binders.values()) + sum(self._conductive_additives.values())
+        total_fraction = sum(fraction for _, fraction in self._converted_fractions(self._basis))
 
         if not (1.0 - MASS_FRACTION_SUM_TOLERANCE <= total_fraction <= 1.0 + MASS_FRACTION_SUM_TOLERANCE):
             warnings.warn(
-                f"The total mass percentages of the formulation should sum to 100%. Current sum: {round(total_fraction * 100, 1)}%",
+                f"The total {self._basis} percentages of the formulation should sum to 100%. Current sum: {round(total_fraction * 100, 1)}%",
                 UserWarning,
             )
 
         self._check_unique_names(self._active_materials, "active materials")
         self._check_unique_names(self._binders, "binders")
         self._check_unique_names(self._conductive_additives, "conductive additives")
+        self._check_unique_names(self._solid_electrolytes, "solid electrolytes")
 
     def _check_unique_names(self, components: Dict, component_type: str) -> None:
         """Warn if any components in *components* share the same name."""
@@ -394,10 +434,13 @@ class _ElectrodeFormulation(
                 # Normal case - x values already increasing
                 return np.interp(target_values, x_vals, y_vals)
 
+        # the active materials' mass fractions: they come first in _converted_fractions
+        mass_fractions = [fraction for _, fraction in self._converted_fractions("mass")]
+
         # If just one material, then get that materials half-cell curve
         if len(self._active_materials) == 1:
             material = next(iter(self._active_materials))
-            weight_frac = self._active_materials[material]
+            weight_frac = mass_fractions[0]
             curve = material._specific_capacity_curve.copy()
             curve[:, 0] *= weight_frac
             self._specific_capacity_curve = curve
@@ -437,7 +480,7 @@ class _ElectrodeFormulation(
         discharge_dfs = []
 
         # Interpolate each material's contribution and weight by mass fraction
-        for material, weight_frac in self._active_materials.items():
+        for material, weight_frac in zip(self._active_materials, mass_fractions):
             curve = material._specific_capacity_curve.copy()
             curve[:, 0] *= weight_frac
 
@@ -550,6 +593,8 @@ class _ElectrodeFormulation(
             self._mass_breakdown[material.name] = material._mass
         for material in self._conductive_additives.keys():
             self._mass_breakdown[material.name] = material._mass
+        for material in self._solid_electrolytes.keys():
+            self._mass_breakdown[material.name] = material._mass
 
         return self._mass_breakdown
     
@@ -564,14 +609,38 @@ class _ElectrodeFormulation(
             self._cost_breakdown[material.name] = material._cost
         for material in self._conductive_additives.keys():
             self._cost_breakdown[material.name] = material._cost
+        for material in self._solid_electrolytes.keys():
+            self._cost_breakdown[material.name] = material._cost
 
         return self._cost_breakdown
 
     def _iter_all_materials(self):
-        """Yield (material, fraction) pairs for all components."""
-        yield from self._active_materials.items()
-        yield from self._binders.items()
-        yield from self._conductive_additives.items()
+        """Yield (material, mass fraction) pairs for all components."""
+        yield from self._converted_fractions("mass")
+
+    def _converted_fractions(self, basis: str) -> list:
+        """(material, fraction) pairs for every component, as fractions in *basis*.
+
+        In collection order: active materials, binders, conductive additives, solid
+        electrolytes. The fractions are stored in the formulation's own basis; the
+        conversion between mass and volume uses each component's density and keeps
+        the total, so a formulation that does not sum to 100 % still does not.
+        """
+        pairs = [
+            *self._active_materials.items(),
+            *self._binders.items(),
+            *self._conductive_additives.items(),
+            *self._solid_electrolytes.items(),
+        ]
+        if basis == self._basis:
+            return pairs
+        if basis == "volume":
+            converted = [fraction / material._density for material, fraction in pairs]
+        else:
+            converted = [fraction * material._density for material, fraction in pairs]
+        total = sum(converted)
+        scale = sum(fraction for _, fraction in pairs) / total if total else 0.0
+        return [(material, value * scale) for (material, _), value in zip(pairs, converted)]
 
     def _set_component_weight(self, material_dict: dict, index: int, weight: float, component_type: str):
         """
@@ -884,6 +953,65 @@ class _ElectrodeFormulation(
     @property
     def conductive_additives(self) -> Dict[ConductiveAdditive, float]:
         return {key: value * 100 for key, value in self._conductive_additives.items()} if self._conductive_additives != {} else {}
+
+    @property
+    def solid_electrolytes(self) -> Dict[SolidElectrolyte, float]:
+        """Solid electrolytes mapped to their percentages (0-100)."""
+        return {key: value * 100 for key, value in self._solid_electrolytes.items()}
+
+    @property
+    def solid_electrolyte_1(self) -> Optional[SolidElectrolyte]:
+        """First solid electrolyte (insertion order), or ``None``."""
+        return _slot_material(self._solid_electrolytes, 0)
+
+    @property
+    def solid_electrolyte_2(self) -> Optional[SolidElectrolyte]:
+        """Second solid electrolyte (insertion order), or ``None``."""
+        return _slot_material(self._solid_electrolytes, 1)
+
+    @property
+    def solid_electrolyte_1_weight(self) -> Optional[float]:
+        """Percentage (0-100) of the first solid electrolyte, or ``None``."""
+        return _slot_weight(self._solid_electrolytes, 0)
+
+    @property
+    def solid_electrolyte_2_weight(self) -> Optional[float]:
+        """Percentage (0-100) of the second solid electrolyte, or ``None``."""
+        return _slot_weight(self._solid_electrolytes, 1)
+
+    @property
+    def solid_electrolyte_1_weight_range(self) -> tuple:
+        """Allowed (min, max) percentage range for the first solid electrolyte."""
+        return 0, 100
+
+    @property
+    def solid_electrolyte_2_weight_range(self) -> tuple:
+        """Allowed (min, max) percentage range for the second solid electrolyte."""
+        return 0, 100
+
+    @property
+    def basis(self) -> str:
+        """``"mass"`` or ``"volume"``: what the fractions of this formulation are.
+
+        The collections, their getters and the ``*_weight`` slots read and write
+        percentages in this basis, and it is what is held when a component's
+        density changes. Setting it re-expresses every fraction in the new basis
+        without changing the formulation.
+        """
+        return self._basis
+
+    @property
+    def mass_fractions(self) -> Dict[str, float]:
+        """Every component's mass fraction in percent, by name, whatever the basis."""
+        return {material.name: fraction * 100 for material, fraction in self._converted_fractions("mass")}
+
+    @property
+    def volume_fractions(self) -> Dict[str, float]:
+        """Every component's share of the solid volume in percent, by name, whatever the basis.
+
+        The pores are not part of it: they belong to the electrode (its porosity).
+        """
+        return {material.name: fraction * 100 for material, fraction in self._converted_fractions("volume")}
 
     @property
     def voltage_cutoff(self) -> float:
@@ -1386,6 +1514,95 @@ class _ElectrodeFormulation(
         """
         self._set_component_weight(self._conductive_additives, 1, weight, "conductive additive")
 
+    @solid_electrolytes.setter
+    @calculate_all_properties
+    def solid_electrolytes(self, solid_electrolytes: Dict[SolidElectrolyte, float]):
+
+        # validate input
+        self.validate_type(solid_electrolytes, dict, "Solid electrolytes")
+
+        # remove cases where either the key or value is None
+        solid_electrolytes = {k: v for k, v in solid_electrolytes.items() if k is not None and v is not None}
+
+        # validate types
+        for key, value in solid_electrolytes.items():
+            self.validate_type(key, SolidElectrolyte, "Solid electrolyte")
+            self.validate_percentage(value, f"Fraction for {key.name}")
+
+        # Clear parent references on old materials (only if not in new dict)
+        if getattr(self, '_solid_electrolytes', None):
+            new_keys = set(solid_electrolytes.keys())
+            for material in self._solid_electrolytes.keys():
+                if material not in new_keys:
+                    material._set_parent(None)
+
+        self._solid_electrolytes = {key: value / 100 for key, value in solid_electrolytes.items()}
+
+        # Set parent references on new materials with indexed attr names for propagation
+        for i, material in enumerate(self._solid_electrolytes.keys(), 1):
+            material._set_parent(self, f"solid_electrolyte_{i}")
+
+    def _set_solid_electrolyte_slot(self, index: int, material: Optional[SolidElectrolyte]) -> None:
+        """Shared body of the ``solid_electrolyte_N`` setters (see ``binder_1`` / ``binder_2``)."""
+        slot_name = f"solid_electrolyte_{index + 1}"
+        old_material = _slot_material(self._solid_electrolytes, index)
+        if old_material is not None and old_material is not material:
+            old_material._set_parent(None)
+
+        if material is None:
+            self._remove_material_slot("_solid_electrolytes", index)
+            return
+
+        self.validate_type(material, SolidElectrolyte, "Solid electrolyte material")
+        self._replace_material_slot(
+            "_solid_electrolytes", index, material, slot_name,
+            min_required=index, prerequisite_label="solid electrolyte",
+        )
+        material._set_parent(self, slot_name)
+
+    @solid_electrolyte_1.setter
+    @calculate_all_properties
+    def solid_electrolyte_1(self, material: Optional[SolidElectrolyte]):
+        """Set the first solid electrolyte. Passing ``None`` removes the slot.
+
+        A solid electrolyte already at index 0 is replaced and keeps its fraction;
+        otherwise the material is appended with a fraction of ``0``.
+        """
+        self._set_solid_electrolyte_slot(0, material)
+
+    @solid_electrolyte_2.setter
+    @calculate_all_properties
+    def solid_electrolyte_2(self, material: Optional[SolidElectrolyte]):
+        """Set the second solid electrolyte. Passing ``None`` removes the slot.
+
+        Raises ``ValueError`` if no solid electrolyte exists yet
+        (``solid_electrolyte_1`` must be set first).
+        """
+        self._set_solid_electrolyte_slot(1, material)
+
+    @solid_electrolyte_1_weight.setter
+    @calculate_all_properties
+    def solid_electrolyte_1_weight(self, weight: float):
+        """Set the percentage of the first solid electrolyte."""
+        self._set_component_weight(self._solid_electrolytes, 0, weight, "solid electrolyte")
+
+    @solid_electrolyte_2_weight.setter
+    @calculate_all_properties
+    def solid_electrolyte_2_weight(self, weight: float):
+        """Set the percentage of the second solid electrolyte."""
+        self._set_component_weight(self._solid_electrolytes, 1, weight, "solid electrolyte")
+
+    @basis.setter
+    def basis(self, basis: str):
+        basis = self._validate_basis(basis)
+        if basis == self._basis:
+            return
+        converted = iter([fraction for _, fraction in self._converted_fractions(basis)])
+        for attribute in ("_active_materials", "_binders", "_conductive_additives", "_solid_electrolytes"):
+            collection = getattr(self, attribute)
+            setattr(self, attribute, {material: next(converted) for material in collection})
+        self._basis = basis
+
     @voltage_cutoff.setter
     @calculate_capacity_curve
     @calculate_specific_capacity_curve
@@ -1429,23 +1646,32 @@ class CathodeFormulation(_ElectrodeFormulation):
         conductive_additives: Optional[Dict[ConductiveAdditive, float]] = {},
         voltage_cutoff: Optional[float] = None,
         name: Optional[str] = "Cathode Formulation",
+        *,
+        solid_electrolytes: Optional[Dict[SolidElectrolyte, float]] = None,
+        basis: str = "mass",
     ):
         """
-        Initialize a cathode formulation with active materials, binders, and conductive additives.
+        Initialize a cathode formulation with active materials, binders, conductive additives
+        and, for a composite (solid-state) cathode, solid electrolytes.
 
         Parameters
         ----------
         active_materials : Dict[_ActiveMaterial, float]
-            Dictionary of active materials and their mass fractions in percent.
+            Dictionary of active materials and their fractions in percent.
         binders : Optional[Dict[Binder, float]]
-            Dictionary of binders and their mass fractions in percent.
+            Dictionary of binders and their fractions in percent.
         conductive_additives : Optional[Dict[ConductiveAdditive, float]]
-            Dictionary of conductive additives and their mass fractions in percent.
+            Dictionary of conductive additives and their fractions in percent.
         voltage_cutoff : Optional[float]
             The maximum voltage for the half-cell curves. If not provided, it will be set to
             the maximum voltage from the active materials' voltage cutoff range.
         name : Optional[str]
             Name of the cathode formulation. Defaults to 'Cathode Formulation'.
+        solid_electrolytes : Optional[Dict[SolidElectrolyte, float]]
+            Dictionary of solid electrolytes (the catholyte) and their fractions in percent.
+        basis : str
+            ``"mass"`` (default) or ``"volume"``: whether the fractions are mass or volume
+            percentages.
         """
         super().__init__(
             active_materials=active_materials,
@@ -1453,6 +1679,8 @@ class CathodeFormulation(_ElectrodeFormulation):
             conductive_additives=conductive_additives,
             voltage_cutoff=voltage_cutoff,
             name=name,
+            solid_electrolytes=solid_electrolytes,
+            basis=basis,
         )
 
         self._update_properties = True
@@ -1471,23 +1699,32 @@ class AnodeFormulation(_ElectrodeFormulation):
         conductive_additives: Optional[Dict[ConductiveAdditive, float]] = {},
         voltage_cutoff: Optional[float] = None,
         name: Optional[str] = "Anode Formulation",
+        *,
+        solid_electrolytes: Optional[Dict[SolidElectrolyte, float]] = None,
+        basis: str = "mass",
     ):
         """
-        Initialize an anode formulation with active materials, binders, and conductive additives.
+        Initialize an anode formulation with active materials, binders, conductive additives
+        and, for a composite (solid-state) anode, solid electrolytes.
 
         Parameters
         ----------
         active_materials : Dict[_ActiveMaterial, float]
-            Dictionary of active materials and their mass fractions in percent.
+            Dictionary of active materials and their fractions in percent.
         binders : Optional[Dict[Binder, float]]
-            Dictionary of binders and their mass fractions in percent.
+            Dictionary of binders and their fractions in percent.
         conductive_additives : Optional[Dict[ConductiveAdditive, float]]
-            Dictionary of conductive additives and their mass fractions in percent.
+            Dictionary of conductive additives and their fractions in percent.
         voltage_cutoff : Optional[float]
             The voltage cutoff for the half-cell curves. If not provided, it will be set to
             the minimum voltage from the active materials' voltage cutoff range.
         name : Optional[str]
             Name of the anode formulation. Defaults to 'Anode Formulation'.
+        solid_electrolytes : Optional[Dict[SolidElectrolyte, float]]
+            Dictionary of solid electrolytes and their fractions in percent.
+        basis : str
+            ``"mass"`` (default) or ``"volume"``: whether the fractions are mass or volume
+            percentages.
         """
         super().__init__(
             active_materials=active_materials,
@@ -1495,6 +1732,8 @@ class AnodeFormulation(_ElectrodeFormulation):
             conductive_additives=conductive_additives,
             voltage_cutoff=voltage_cutoff,
             name=name,
+            solid_electrolytes=solid_electrolytes,
+            basis=basis,
         )
 
         self._update_properties = True

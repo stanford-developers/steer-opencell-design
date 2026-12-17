@@ -19,6 +19,7 @@ from steer_opencell_design.Materials.Other import CurrentCollectorMaterial, Insu
 from steer_opencell_design.Materials.ActiveMaterials import CathodeMaterial, AnodeMaterial
 from steer_opencell_design.Materials.Binders import Binder
 from steer_opencell_design.Materials.ConductiveAdditives import ConductiveAdditive
+from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
 
 from steer_core.Constants.Units import UM_TO_CM, G_TO_mG
 
@@ -1523,8 +1524,89 @@ class TestAnodeFree(unittest.TestCase):
                     )
 
 
+class TestElectrodePorosityInput(unittest.TestCase):
+    """``porosity=`` in the constructor: the calender density in another form."""
 
+    def setUp(self):
+        nmc = CathodeMaterial.from_database("NMC811")
+        self.lpscl = SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+        carbon = ConductiveAdditive.from_database("Super P")
+        binder = Binder.from_database("PVDF")
+        self.composite = CathodeFormulation(
+            active_materials={nmc: 75},
+            solid_electrolytes={self.lpscl: 22},
+            conductive_additives={carbon: 2},
+            binders={binder: 1},
+        )
+        self.liquid = CathodeFormulation(
+            active_materials={deepcopy(nmc): 95},
+            conductive_additives={deepcopy(carbon): 2.5},
+            binders={deepcopy(binder): 2.5},
+        )
+        self.collector = PunchedCurrentCollector(
+            material=CurrentCollectorMaterial.from_database("Aluminum"),
+            width=50, height=50, tab_height=10, tab_width=15, tab_position=12, thickness=12,
+        )
 
+    def _cathode(self, formulation=None, **coating):
+        return Cathode(
+            formulation=formulation or self.composite,
+            current_collector=deepcopy(self.collector),
+            mass_loading=30,
+            **coating,
+        )
 
+    def test_porosity_sets_the_calender_density_it_stands_for(self):
+        cathode = self._cathode(porosity=8)
+        self.assertAlmostEqual(cathode.porosity, 8, places=10)
+        self.assertAlmostEqual(
+            cathode.calender_density, 0.92 / self.composite.specific_volume, places=10
+        )
+        twin = self._cathode(calender_density=cathode.calender_density)
+        self.assertAlmostEqual(twin.porosity, 8, places=10)
+        self.assertAlmostEqual(twin.coating_thickness, cathode.coating_thickness, places=10)
+        self.assertAlmostEqual(twin.mass, cathode.mass, places=12)
 
+    def test_both_inputs_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "pass one of them"):
+            self._cathode(calender_density=3.0, porosity=8)
 
+    def test_neither_input_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "calender_density \\(or porosity\\)"):
+            self._cathode()
+
+    def test_anode_free_takes_no_porosity(self):
+        collector = PunchedCurrentCollector(
+            material=CurrentCollectorMaterial.from_database("Copper"),
+            width=52, height=52, tab_height=10, tab_width=15, tab_position=36, thickness=8,
+        )
+        with self.assertRaisesRegex(ValueError, "porosity cannot be provided"):
+            Anode(current_collector=collector, porosity=10)
+
+    def test_anode_takes_porosity(self):
+        graphite = AnodeMaterial.from_database("Synthetic Graphite")
+        anode = Anode(
+            formulation=AnodeFormulation(active_materials={graphite: 100}),
+            current_collector=PunchedCurrentCollector(
+                material=CurrentCollectorMaterial.from_database("Copper"),
+                width=52, height=52, tab_height=10, tab_width=15, tab_position=36, thickness=8,
+            ),
+            mass_loading=12,
+            porosity=35,
+        )
+        self.assertAlmostEqual(anode.porosity, 35, places=10)
+
+    def test_positional_calender_density_still_works(self):
+        cathode = Cathode(self.liquid, 20, deepcopy(self.collector), 3.2)
+        self.assertAlmostEqual(cathode.calender_density, 3.2, places=10)
+
+    def test_composite_coating_soft_porosity_range_reaches_dense(self):
+        """A densified composite at 8 % sits inside its own soft ranges."""
+        composite = self._cathode(porosity=8)
+        self.assertEqual(composite.porosity_range[0], 0)
+        low, high = composite.calender_density_range
+        self.assertLessEqual(low, composite.calender_density)
+        self.assertLessEqual(composite.calender_density, high)
+
+        liquid = self._cathode(formulation=self.liquid, porosity=30)
+        self.assertEqual(liquid.porosity_range[0], 15)

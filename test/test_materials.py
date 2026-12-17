@@ -11,6 +11,7 @@ from steer_opencell_design.Materials.ActiveMaterials import CathodeMaterial, Ano
 from steer_opencell_design.Materials.Binders import Binder
 from steer_opencell_design.Materials.ConductiveAdditives import ConductiveAdditive
 from steer_opencell_design.Materials.Electrolytes import Electrolyte
+from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
 
 
 class TestLFPSingleCurve(unittest.TestCase):
@@ -1361,6 +1362,31 @@ class TestFromAppCsv(unittest.TestCase):
             density=3.6,
         )
         self.assertIsInstance(material, CathodeMaterial)
+
+
+class TestSolidElectrolyte(unittest.TestCase):
+    def setUp(self):
+        self.lpscl = SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+
+    def test_instantiation(self):
+        self.assertEqual(self.lpscl.name, "Li6PS5Cl")
+        self.assertAlmostEqual(self.lpscl.density, 1.8, places=10)
+        self.assertAlmostEqual(self.lpscl.specific_cost, 50.0, places=10)
+        self.assertEqual(self.lpscl._table_name, "solid_electrolyte_materials")
+
+    def test_mass_sets_volume_and_cost(self):
+        self.lpscl.mass = 18.0
+        self.assertAlmostEqual(self.lpscl.volume, 10.0, places=10)
+        self.assertAlmostEqual(self.lpscl.cost, 0.9, places=10)
+
+    def test_serialization_round_trip(self):
+        restored = SolidElectrolyte.deserialize(self.lpscl.serialize())
+        self.assertEqual(restored, self.lpscl)
+
+    def test_exported_at_top_level(self):
+        import steer_opencell_design as ocd
+
+        self.assertIs(ocd.SolidElectrolyte, SolidElectrolyte)
 
 
 if __name__ == "__main__":

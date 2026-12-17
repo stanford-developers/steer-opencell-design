@@ -27,6 +27,7 @@ MATERIAL_TABLES: set[str] = {
     "separator_materials",
     "tape_materials",
     "prismatic_container_materials",
+    "solid_electrolyte_materials",
 }
 
 CELL_TABLES: set[str] = {
@@ -120,6 +121,9 @@ class OpenCellDataManager(DataManager):
 
     def get_prismatic_container_materials(self, most_recent: bool = True) -> pd.DataFrame:
         return self._get_materials("prismatic_container_materials", most_recent)
+
+    def get_solid_electrolyte_materials(self, most_recent: bool = True) -> pd.DataFrame:
+        return self._get_materials("solid_electrolyte_materials", most_recent)
 
     # -- Cell operations ---------------------------------------------------
 
