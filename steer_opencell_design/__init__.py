@@ -78,7 +78,7 @@ in its formulation (``solid_electrolytes={...}``, as mass or, with
 error, so a design can pass through such a state while it is edited).
 """
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.

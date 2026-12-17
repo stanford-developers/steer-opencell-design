@@ -3114,6 +3114,22 @@ class TestAnodeFreeRoundJellyRoll(unittest.TestCase):
         self.assertGreater(len(fig.data), 0)
         # fig.show()
 
+    def test_views_draw_an_interlayer(self):
+        """An interlayer is the anode-free anode's coating: the roll's views draw it."""
+        anode = self.my_jellyroll.layup.anode
+        self.assertNotIn("Anode a-side Coating", [t.name for t in self.my_jellyroll.plot_spiral().data])
+        anode.interlayer = Interlayer(
+            materials={InterlayerMaterial(name="Silver", density=10.49, specific_cost=900.0): 25,
+                       ConductiveAdditive(name="Carbon black", density=2.0, specific_cost=5.0): 75},
+            thickness=10,
+            porosity=40,
+        )
+        anode.propagate_changes()
+        for figure in (self.my_jellyroll.plot_spiral(), self.my_jellyroll.plot_top_down_view()):
+            names = [t.name for t in figure.data]
+            self.assertIn("Anode a-side Coating", names)
+            self.assertIn("Anode b-side Coating", names)
+
     # --- capacity ---
 
     def test_capacity_plot(self):
@@ -3435,6 +3451,16 @@ class TestSolidElectrolyteAssemblies(unittest.TestCase):
         # six anodes, an interlayer on both faces of each
         self.assertAlmostEqual(seeded.thickness - bare.thickness, 6 * 2 * 10e-3, places=9)
         self.assertGreater(seeded.mass, bare.mass)
+
+    def test_side_view_draws_the_interlayer(self):
+        """The interlayer is an anode-free anode's coating: the side view draws it."""
+        seeded = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=True), n_layers=5)
+        traces = {trace.name: trace for trace in seeded.plot_side_view().data}
+        colour = seeded.layup.anode.interlayer._color
+        self.assertEqual(traces["Anode A Side"].fillcolor, colour)
+        self.assertEqual(traces["Anode B Side"].fillcolor, colour)
+        bare = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=False), n_layers=5)
+        self.assertNotIn("Anode A Side", [trace.name for trace in bare.plot_side_view().data])
 
     def test_interlayer_edit_reaches_the_stack(self):
         stack = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=True), n_layers=5)

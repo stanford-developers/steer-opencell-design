@@ -304,6 +304,14 @@ class TestPunchedCurrentCollector(unittest.TestCase):
         # figure1.show()
         # figure2.show()
 
+    def test_a_shorter_tab_takes_its_coating_with_it(self):
+        cc = self.current_collector
+        cc.coated_tab_height = 10
+        cc.tab_height = 6  # shorter than the coating on it
+        self.assertAlmostEqual(cc.coated_tab_height, 6, places=9)
+        # the whole tab is coated or insulated, and nothing hangs past it
+        self.assertAlmostEqual(cc.coated_area + cc.insulation_area, cc.foil_area, places=6)
+
     def test_insulation_width_to_zero(self):
         old_coated_area = self.current_collector.coated_area
         old_insulation_area = self.current_collector.insulation_area
