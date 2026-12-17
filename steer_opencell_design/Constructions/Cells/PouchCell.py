@@ -39,7 +39,7 @@ class PouchCell(_Cell):
         reference_electrode_assembly: ZFoldStack | PunchedStack | FlatWoundJellyRoll,
         n_electrode_assembly: int,
         encapsulation: PouchEncapsulation,
-        electrolyte: Electrolyte,
+        electrolyte: Optional[Electrolyte],
         operating_voltage_window: Tuple[float, float] = (None, None),
         side_seal_thickness: float = 5,
         top_seal_thickness: float = 5,
@@ -57,8 +57,9 @@ class PouchCell(_Cell):
             A flat wound jelly roll must already carry aligned notches.
         encapsulation : PouchEncapsulation
             Mechanical housing (canister, lid, terminals) defining external geometry
-        electrolyte : Electrolyte
-            Bulk electrolyte material with density and cost properties
+        electrolyte : Electrolyte or None
+            Liquid electrolyte with density and cost properties, or None for a
+            cell without one (solid-state)
         operating_voltage_window : Tuple[float, float]
             Operating voltage window (min_voltage, max_voltage) in volts
         electrolyte_overfill : float, optional

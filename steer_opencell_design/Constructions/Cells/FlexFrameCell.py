@@ -17,6 +17,10 @@ import plotly.graph_objects as go
 import numpy as np
 
 
+# marks an argument the caller did not give (None is a meaningful electrolyte)
+_NOT_GIVEN = object()
+
+
 class FlexFrameCell(_Cell):
     """Flex-frame battery cell for solid-state or specialized designs. Uses a rigid polymer frame with laminate sealing instead of a metal canister."""
 
@@ -34,10 +38,12 @@ class FlexFrameCell(_Cell):
         self,
         reference_electrode_assembly: PunchedStack,
         encapsulation: FlexFrameEncapsulation,
-        catholyte: Electrolyte,
+        electrolyte: Optional[Electrolyte] = _NOT_GIVEN,
         operating_voltage_window: Tuple[float, float] = (None, None),
         clipped_tab_length: float = None,
         name: str = "FlexFrame Solid State Cell",
+        *,
+        catholyte: Optional[Electrolyte] = _NOT_GIVEN,
     ):
         """Create a flex frame cell with stacked electrode assembly.
 
@@ -47,18 +53,31 @@ class FlexFrameCell(_Cell):
             Electrochemical stack defining cell capacity and voltage behavior
         encapsulation : FlexFrameEncapsulation
             Mechanical housing (canister, lid, terminals) defining external geometry
-        catholyte : Electrolyte
-            Bulk electrolyte material with density and cost properties
+        electrolyte : Electrolyte or None
+            Liquid electrolyte (e.g. a catholyte) with density and cost properties,
+            or None for a cell without one. Required.
         operating_voltage_window : Tuple[float, float]
             Operating voltage window (min_voltage, max_voltage) in volts
         name : str, optional
             Display name for the cell (default: "FlexFrame Solid State Cell")
+        catholyte : Electrolyte or None
+            The old name of ``electrolyte``, still accepted.
         """
+        if catholyte is not _NOT_GIVEN:
+            if electrolyte is not _NOT_GIVEN:
+                raise TypeError("Pass electrolyte or catholyte (its old name), not both.")
+            electrolyte = catholyte
+        if electrolyte is _NOT_GIVEN:
+            raise TypeError(
+                "FlexFrameCell needs an electrolyte: an Electrolyte, or None for a cell "
+                "without liquid electrolyte."
+            )
+
         super().__init__(
             reference_electrode_assembly=reference_electrode_assembly,
             encapsulation=encapsulation,
             n_electrode_assembly=1,
-            electrolyte=catholyte,
+            electrolyte=electrolyte,
             electrolyte_overfill=0.0,
             operating_voltage_window=operating_voltage_window,
             name=name,

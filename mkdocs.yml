@@ -83,6 +83,7 @@ nav:
       - Modeling Hierarchy: concepts/hierarchy.md
       - Change Propagation: concepts/propagation.md
       - Units Convention: concepts/units.md
+      - Solid-State Cells: concepts/solid-state.md
   - API Reference:
       - api/index.md
       - Materials:
@@ -95,6 +96,7 @@ nav:
       - Components:
           - Electrodes: api/components/electrodes.md
           - Separators: api/components/separators.md
+          - Interlayers: api/components/interlayers.md
           - Current Collectors: api/components/current-collectors.md
           - Containers: api/components/containers.md
       - Constructions:

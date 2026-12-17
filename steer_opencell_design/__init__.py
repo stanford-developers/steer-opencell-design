@@ -64,7 +64,18 @@ ranges.
 ``layup.np_ratio = inf``.  ``mass_loading`` and ``calender_density`` describe a
 coating, so they must be omitted when ``formulation`` is None and are required
 when it is not (``porosity`` may stand in for ``calender_density``: give one of
-the two).  Only an ``Anode`` may be formulation-free.
+the two).  Only an ``Anode`` may be formulation-free.  An anode-free anode may
+carry an inert ``Interlayer`` (e.g. an Ag-C nucleation layer): it adds mass,
+cost and thickness and is the anode's coating geometrically.
+
+**Solid-state convention:** a composite electrode carries its solid electrolyte
+in its formulation (``solid_electrolytes={...}``, as mass or, with
+``basis="volume"``, volume percentages); the separator is a
+``SolidElectrolyteSeparator`` (``deposition="freestanding"`` or
+``"coated_on_cathode"``); and a cell without liquid takes ``electrolyte=None``.
+``cell.ionic_pathway`` says what conducts ions through each layer, and an
+``IonicPathwayWarning`` names any layer with nothing to (a warning, not an
+error, so a design can pass through such a state while it is edited).
 """
 
 __version__ = "1.7.0"
@@ -118,6 +129,7 @@ from .Constructions.Cells.CylindricalCell import CylindricalCell
 from .Constructions.Cells.PrismaticCell import PrismaticCell
 from .Constructions.Cells.PouchCell import PouchCell
 from .Constructions.Cells.FlexFrameCell import FlexFrameCell
+from .Constructions.Cells.Base import IonicPathwayWarning
 
 
 

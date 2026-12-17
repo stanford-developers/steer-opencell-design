@@ -11,7 +11,7 @@ The cell domain is organised along two orthogonal axes:
 
     Cell
     ├── encapsulation   : _Container
-    ├── electrolyte     : Electrolyte
+    ├── electrolyte     : Electrolyte | None (None: no liquid, a solid-state cell)
     └── electrode_assemblies (x n_electrode_assembly)
         └── layup       : _Layup
             ├── cathode : Cathode
@@ -75,8 +75,21 @@ import numpy as np
 import plotly.graph_objects as go
 from typing import Any, Dict, List, Optional, Tuple
 import re
+import warnings
 from scipy.optimize import brentq
 
+
+class IonicPathwayWarning(UserWarning):
+    """A layer of a cell has nothing to conduct ions through it (see ``_Cell.ionic_pathway``).
+
+    A warning, not an error, so a design can pass through such a state while it is
+    edited; make it strict with ``warnings.simplefilter("error", IonicPathwayWarning)``.
+    """
+
+
+# A porosity (fraction) at or below this is closed: the rounding left by a dense
+# coating, not pores a liquid electrolyte can fill
+OPEN_POROSITY_MINIMUM = 1e-6
 
 # Module-level constants for calculations and formatting
 VOLTAGE_GUIDE_MARGIN_LOWER = 0.95
@@ -133,8 +146,9 @@ class _Cell(
             Cell container (canister, pouch, flex-frame, etc.).
         n_electrode_assembly : int
             Number of electrode assemblies in the cell.
-        electrolyte : Electrolyte
-            Electrolyte material filling the pore volume.
+        electrolyte : Electrolyte or None
+            Liquid electrolyte filling the pore volume, or None for a cell without
+            one (a solid-state cell, whose layers conduct through solid electrolytes).
         electrolyte_overfill : float
             Fractional overfill above the calculated pore volume (e.g. 0.1 = 10 % extra).
         operating_voltage_window : Tuple[float, float], optional
@@ -158,6 +172,20 @@ class _Cell(
         """Calculate all cell properties (bulk, electrochemical, and capacity ranges)."""
         self._calculate_bulk_properties()
         self._calculate_electrochemical_properties()
+        self._check_ionic_pathway()
+
+    def _check_ionic_pathway(self) -> None:
+        """Warn (``IonicPathwayWarning``) when a layer has nothing to conduct ions through it."""
+        gaps = [layer for layer, conductor in self.ionic_pathway.items() if conductor == "none"]
+        if gaps:
+            warnings.warn(
+                f"{self.name}: ions have no path through the {' or the '.join(gaps)}. A layer "
+                "conducts ions through a solid electrolyte in it, or through a liquid "
+                "electrolyte in its pores"
+                + ("" if self._electrolyte is not None else ", and this cell has no liquid electrolyte")
+                + ".",
+                IonicPathwayWarning,
+            )
 
     def _clip_tabs(self) -> None:
         """Clip current collector tabs to ``self._clipped_tab_length``.
@@ -333,6 +361,10 @@ class _Cell(
         """Calculate electrolyte volume based on pore volume and overfill."""
         # Calculate total pore volume from all electrode assemblies
         self._pore_volume = sum([ea._pore_volume for ea in self._electrode_assemblies])
+
+        # a cell without liquid electrolyte leaves its pores empty
+        if self._electrolyte is None:
+            return
 
         # Set electrolyte ranges based on pore volume
         self._electrolyte._set_ranges_from_pore_volume(self._pore_volume)
@@ -833,7 +865,7 @@ class _Cell(
     def _calculate_mass_properties(self) -> tuple[float, Dict]:
         
         _assembly_mass = sum([assembly._mass for assembly in self._electrode_assemblies])
-        _electrolyte_mass = self._electrolyte._mass
+        _electrolyte_mass = self._electrolyte._mass if self._electrolyte is not None else 0.0
         _encapsulation_mass = self._encapsulation._mass
 
         self._mass = _assembly_mass + _electrolyte_mass + _encapsulation_mass
@@ -843,13 +875,15 @@ class _Cell(
             "Electrolyte": _electrolyte_mass,
             "Encapsulation": self._encapsulation._mass_breakdown,
         }
+        if self._electrolyte is None:
+            del self._mass_breakdown["Electrolyte"]
 
         return self._mass, self._mass_breakdown
 
     def _calculate_cost_properties(self) -> tuple[float, Dict]:
         
         _assembly_cost = sum([assembly._cost for assembly in self._electrode_assemblies])
-        _electrolyte_cost = self._electrolyte._cost
+        _electrolyte_cost = self._electrolyte._cost if self._electrolyte is not None else 0.0
         _encapsulation_cost = self._encapsulation._cost
 
         self._cost = _assembly_cost + _electrolyte_cost + _encapsulation_cost
@@ -859,6 +893,8 @@ class _Cell(
             "Electrolyte": _electrolyte_cost,
             "Encapsulation": self._encapsulation._cost_breakdown,
         }
+        if self._electrolyte is None:
+            del self._cost_breakdown["Electrolyte"]
 
         return self._cost, self._cost_breakdown
 
@@ -1216,9 +1252,71 @@ class _Cell(
         return self._n_electrode_assembly
 
     @property
-    def electrolyte(self) -> Electrolyte:
-        """Get the cell electrolyte."""
+    def electrolyte(self) -> Optional[Electrolyte]:
+        """Get the cell's liquid electrolyte, or None for a cell without one."""
         return self._electrolyte
+
+    @property
+    def ionic_pathway(self) -> Dict[str, str]:
+        """What conducts ions through each layer of the electrode assembly.
+
+        A layer conducts through a solid electrolyte in it, or through the cell's
+        liquid electrolyte in its pores: each value is ``"solid (<names>)"``,
+        ``"liquid"``, both (``"solid (<names>) + liquid"``) or ``"none"``. An
+        anode needs no conductor of its own when it is anode-free (``"not
+        required (anode-free)"``: the metal plates at its collector or
+        interlayer) or a dense coating, such as a metal or alloy film (``"not
+        required (dense)"``). Keys: ``"cathode coating"``, ``"separator"``
+        (``"bottom separator"`` and ``"top separator"`` for a laminate) and
+        ``"anode coating"``.
+        """
+        layup = self._reference_electrode_assembly._layup
+        liquid = self._electrolyte is not None
+
+        def conductors(solid_electrolytes: dict, porosity: float) -> str:
+            names = [material.name for material, fraction in solid_electrolytes.items() if fraction > 0]
+            found = [f"solid ({', '.join(names)})"] if names else []
+            if liquid and porosity > OPEN_POROSITY_MINIMUM:
+                found.append("liquid")
+            return " + ".join(found) or "none"
+
+        def coating(electrode) -> str:
+            return conductors(electrode._formulation._solid_electrolytes, electrode._porosity)
+
+        def separator(component) -> str:
+            return conductors(getattr(component, "_solid_electrolytes", {}), component._material._porosity)
+
+        pathway = {"cathode coating": coating(layup._cathode)}
+        canonical = getattr(layup, "_canonical_separator", None)
+        if canonical is not None:
+            pathway["separator"] = separator(canonical)
+        else:
+            pathway["bottom separator"] = separator(layup._bottom_separator)
+            pathway["top separator"] = separator(layup._top_separator)
+        anode = layup._anode
+        if anode._is_anode_free:
+            pathway["anode coating"] = "not required (anode-free)"
+        else:
+            pathway["anode coating"] = coating(anode)
+            if pathway["anode coating"] == "none" and anode._porosity <= OPEN_POROSITY_MINIMUM:
+                pathway["anode coating"] = "not required (dense)"
+        return pathway
+
+    @property
+    def ionic_pathway_complete(self) -> bool:
+        """Whether every layer has something to conduct ions through it."""
+        return "none" not in self.ionic_pathway.values()
+
+    @property
+    def electrolyte_system(self) -> str:
+        """``"liquid"``, ``"solid"``, ``"hybrid"`` (both) or ``"none"``: what conducts ions in the cell."""
+        solid = any(conductor.startswith("solid") for conductor in self.ionic_pathway.values())
+        liquid = self._electrolyte is not None
+        if liquid and solid:
+            return "hybrid"
+        if liquid:
+            return "liquid"
+        return "solid" if solid else "none"
 
     @property
     def n_electrode_assembly_range(self) -> Tuple[int, int]:
@@ -1799,13 +1897,14 @@ class _Cell(
     @electrolyte.setter
     @calculate_all_properties
     @propagating_setter()
-    def electrolyte(self, value: Electrolyte) -> None:
+    def electrolyte(self, value: Optional[Electrolyte]) -> None:
 
-        # validate type
-        self.validate_type(value, Electrolyte, "electrolyte")
+        # validate type (None: a cell without liquid electrolyte)
+        if value is not None:
+            self.validate_type(value, Electrolyte, "electrolyte")
 
         # check if it has a volume
-        if self._update_properties and hasattr(value, "_volume") and value._volume is not None and value._volume > 0:
+        if self._update_properties and value is not None and getattr(value, "_volume", None) and self._pore_volume:
             self._electrolyte_overfill = (value._volume / self._pore_volume) - 1
 
         # assign
