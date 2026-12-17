@@ -171,6 +171,14 @@ class _ElectrodeFormulation(
         self._check_formulation()
         self._calculate_all_properties()
 
+    # A volume-based formulation is written as schema version 1, so an engine from
+    # before 1.7.0 refuses it rather than read its volume fractions as mass
+    # fractions. A mass-based one stays unversioned and loads in any engine.
+    _schema_version = 1
+
+    def _version_marker(self) -> dict:
+        return super()._version_marker() if self._basis == "volume" else {}
+
     @classmethod
     def _from_dict(cls, data: dict):
         obj = super()._from_dict(data)
@@ -707,13 +715,18 @@ class _ElectrodeFormulation(
         """Remove the material at *index* from *collection_attr* if present.
 
         Preserves the order of remaining items. Silently no-ops if the index
-        is out of range (matches the existing public behaviour).
+        is out of range (matches the existing public behaviour). The materials
+        after it move down a slot, so they are re-parented under their new slot
+        names: a later edit of one then propagates to its own slot.
         """
         coll = getattr(self, collection_attr)
         items = list(coll.items())
         if index < len(items):
             items.pop(index)
             setattr(self, collection_attr, dict(items))
+            slot = collection_attr[1:-1]  # "_binders" -> "binder"
+            for i, (material, _) in enumerate(items, 1):
+                material._set_parent(self, f"{slot}_{i}")
 
     def plot_specific_capacity_curve(self, add_materials: bool = False, **kwargs) -> go.Figure:
         """
@@ -996,7 +1009,7 @@ class _ElectrodeFormulation(
         The collections, their getters and the ``*_weight`` slots read and write
         percentages in this basis, and it is what is held when a component's
         density changes. Setting it re-expresses every fraction in the new basis
-        without changing the formulation.
+        without changing the formulation (to floating-point rounding).
         """
         return self._basis
 
@@ -1186,7 +1199,7 @@ class _ElectrodeFormulation(
         if conductive_additives != {}:
             for key, value in conductive_additives.items():
                 self.validate_type(key, ConductiveAdditive, "Conductive additive")
-                self.validate_percentage(value, f"Mass fraction for {key.name}")
+                self.validate_percentage(value, f"Fraction for {key.name}")
 
         # Clear parent references on old materials (only if not in new dict)
         if hasattr(self, '_conductive_additives') and self._conductive_additives:
@@ -1215,7 +1228,7 @@ class _ElectrodeFormulation(
         if binders != {}:
             for key, value in binders.items():
                 self.validate_type(key, Binder, "Binder")
-                self.validate_percentage(value, f"Mass fraction for {key.name}")
+                self.validate_percentage(value, f"Fraction for {key.name}")
 
         # Clear parent references on old materials (only if not in new dict)
         if hasattr(self, '_binders') and self._binders:
@@ -1247,7 +1260,7 @@ class _ElectrodeFormulation(
         # Check the types and values of the active materials
         for key, value in active_materials.items():
             self.validate_type(key, _ActiveMaterial, "Active material")
-            self.validate_percentage(value, f"Mass fraction for {key.name}")
+            self.validate_percentage(value, f"Fraction for {key.name}")
 
         # Clear parent references on old materials (only if not in new dict)
         if hasattr(self, '_active_materials') and self._active_materials:
@@ -1593,6 +1606,7 @@ class _ElectrodeFormulation(
         self._set_component_weight(self._solid_electrolytes, 1, weight, "solid electrolyte")
 
     @basis.setter
+    @calculate_all_properties
     def basis(self, basis: str):
         basis = self._validate_basis(basis)
         if basis == self._basis:

@@ -13,6 +13,8 @@ from steer_opencell_design.Materials.Binders import Binder
 from steer_opencell_design.Materials.ConductiveAdditives import ConductiveAdditive
 from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
 from steer_core.Mixins.Serializer import SerializerMixin
+from steer_core.Mixins.Serializer import SchemaVersionError
+from unittest.mock import patch
 
 
 class TestSimpleCathodeFormulation(unittest.TestCase):
@@ -1921,6 +1923,63 @@ class TestFormulationBasis(unittest.TestCase):
         restored = CathodeFormulation.deserialize(by_volume.serialize())
         self.assertEqual(restored.basis, "volume")
         self.assertEqual(restored, by_volume)
+
+
+class TestFormulationSlotRemovalAndVersioning(unittest.TestCase):
+    """A removed slot re-parents the materials after it; a volume-based save is versioned."""
+
+    def setUp(self):
+        self.nmc, self.lpscl, self.carbon, self.binder = _composite_cathode_materials()
+
+    def test_removing_a_slot_keeps_the_survivor_editable(self):
+        other = SolidElectrolyte(name="Li6PS5Br", density=2.0, specific_cost=60.0)
+        formulation = CathodeFormulation(
+            active_materials={self.nmc: 70}, solid_electrolytes={self.lpscl: 10, other: 20}
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # 90 % once a slot is gone
+            formulation.solid_electrolyte_1 = None
+            self.assertEqual(other._parent_attr_name, "solid_electrolyte_1")
+            other.density = 2.1
+            other.propagate_changes()
+        self.assertAlmostEqual(formulation.solid_electrolytes[other], 20, places=10)
+
+    def test_removing_a_binder_keeps_the_survivor_editable(self):
+        cmc = Binder(name="CMC", density=1.5, specific_cost=8.0)
+        formulation = CathodeFormulation(active_materials={self.nmc: 90}, binders={self.binder: 4, cmc: 6})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            formulation.binder_1 = None
+            cmc.density = 1.6
+            cmc.propagate_changes()
+        self.assertAlmostEqual(formulation.binders[cmc], 6, places=10)
+
+    def test_only_a_volume_based_formulation_is_versioned(self):
+        by_mass = CathodeFormulation(active_materials={self.nmc: 78}, solid_electrolytes={self.lpscl: 22})
+        by_volume = CathodeFormulation(
+            active_materials={deepcopy(self.nmc): 50}, solid_electrolytes={deepcopy(self.lpscl): 50}, basis="volume"
+        )
+        self.assertEqual(by_mass._version_marker(), {})
+        self.assertEqual(by_volume._version_marker(), {"__schema_version__": 1})
+
+    def test_an_engine_without_the_volume_basis_refuses_a_volume_based_save(self):
+        by_volume = CathodeFormulation(
+            active_materials={self.nmc: 50}, solid_electrolytes={self.lpscl: 50}, basis="volume"
+        )
+        blob = by_volume.serialize()
+        with patch.object(CathodeFormulation, "_schema_version", 0):
+            with self.assertRaises(SchemaVersionError):
+                CathodeFormulation.deserialize(blob)
+
+    def test_setting_the_basis_recomputes(self):
+        formulation = CathodeFormulation(
+            active_materials={self.nmc: 75}, solid_electrolytes={self.lpscl: 22},
+            conductive_additives={self.carbon: 2}, binders={self.binder: 1},
+        )
+        formulation.basis = "volume"
+        density = formulation._density
+        formulation._calculate_all_properties()
+        self.assertEqual(formulation._density, density)
 
 
 if __name__ == "__main__":

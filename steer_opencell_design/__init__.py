@@ -63,7 +63,8 @@ ranges.
 ``Anode(formulation=None, ...)`` with a ``V = 0`` voltage proxy and
 ``layup.np_ratio = inf``.  ``mass_loading`` and ``calender_density`` describe a
 coating, so they must be omitted when ``formulation`` is None and are required
-when it is not.  Only an ``Anode`` may be formulation-free.
+when it is not (``porosity`` may stand in for ``calender_density``: give one of
+the two).  Only an ``Anode`` may be formulation-free.
 """
 
 __version__ = "1.7.0"
