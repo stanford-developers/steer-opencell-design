@@ -371,6 +371,15 @@ class _Layup(
         """Update anode current collector ranges based on cathode."""
         self._anode.current_collector.set_ranges_from_reference(cathode.current_collector)
 
+    @property
+    def _separator_coated_on_cathode(self) -> bool:
+        """Whether the separator is coated onto the cathode (``deposition``): it is then
+        sized against the cathode and need not cover the anode."""
+        separator = getattr(self, "_canonical_separator", None)
+        if separator is None:
+            separator = self._bottom_separator
+        return separator.deposition == "coated_on_cathode"
+
     def _update_separator_sizes(self, cathode: Cathode):
         """Update separator dimensions to ensure proper coverage."""
         self._ensure_separator_coverage(self._bottom_separator, cathode, "bottom")
@@ -379,6 +388,8 @@ class _Layup(
 
     def _ensure_separator_coverage(self, separator: Separator, reference_electrode: Cathode, separator_name: str):
         """Ensure separator covers the reference electrode with thickness buffer."""
+        if isinstance(reference_electrode, Anode) and separator.deposition == "coated_on_cathode":
+            return  # a coating on the cathode need not cover the anode
         thickness_buffer = separator._thickness * M_TO_MM
         
         if separator._rotated_xy:

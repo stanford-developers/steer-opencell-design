@@ -34,6 +34,7 @@ from steer_opencell_design.Components.CurrentCollectors.Base import (
 )
 
 from steer_opencell_design.Materials.Other import InsulationMaterial
+from steer_opencell_design.Components.Interlayers import Interlayer
 from steer_opencell_design.Utils.Constants import COLOR_ANODE_FREE
 
 import pandas as pd
@@ -69,6 +70,9 @@ class _Electrode(
     # Only an Anode may be formulation-free (anode-free design). Class level, not instance
     # level, so it resolves on objects rebuilt by SerializerMixin._from_dict (no __init__).
     _allows_anode_free = False
+
+    # An anode-free anode's interlayer (see Anode); class level for cathodes and old blobs
+    _interlayer = None
 
     def __init__(
         self,
@@ -306,7 +310,8 @@ class _Electrode(
         """Recalculate coating thickness, bulk properties, areal curves, and coordinates."""
         self._property_cache.clear()
         if self._is_anode_free:
-            self._coating_thickness = 0.0
+            # an anode-free anode's only coating is its interlayer, if it has one
+            self._coating_thickness = self._interlayer._thickness if self._interlayer is not None else 0.0
         else:
             self._calculate_coating_thickness(self._mass_loading, self._calender_density)
         self._calculate_bulk_properties()
@@ -388,6 +393,19 @@ class _Electrode(
             self._cost_breakdown = {
                 "Current Collector": self._current_collector._cost,
             }
+            interlayer = self._interlayer
+            if interlayer is not None:
+                _area = self._current_collector._coated_area
+                interlayer._apply_to_area(_area)
+                self._porosity = interlayer._porosity
+                self._coating_volume = _area * interlayer._thickness
+                self._minimum_coating_volume = self._coating_volume * (1 - interlayer._porosity)
+                self._thickness += 2 * interlayer._thickness
+                self._pore_volume = interlayer._pore_volume
+                self._mass += interlayer._mass
+                self._mass_breakdown["Interlayer"] = interlayer._mass_breakdown
+                self._cost += interlayer._cost
+                self._cost_breakdown["Interlayer"] = interlayer._cost_breakdown
             return
         self._calculate_porosity()
         self._calculate_thickness_properties()
@@ -402,7 +420,7 @@ class _Electrode(
         """
         if hasattr(self, "_property_cache"):
             self._property_cache.clear()
-        if self._is_anode_free:
+        if self._is_anode_free and self._interlayer is None:
             self._a_side_coating_coordinates = None
             self._b_side_coating_coordinates = None
             self._a_side_insulation_coordinates = None
@@ -431,7 +449,7 @@ class _Electrode(
 
             setattr(self, f"_{side}_side_coating_coordinates", np.column_stack([x, y, z]))
 
-            if hasattr(self._current_collector, f"_{side}_side_insulation_coordinates") and getattr(self._current_collector, f"_{side}_side_insulation_coordinates") is not None:
+            if not self._is_anode_free and getattr(self._current_collector, f"_{side}_side_insulation_coordinates", None) is not None:
                 # Calculate insulation coordinates
                 insulation_coordinates = getattr(self._current_collector, f"_{side}_side_insulation_coordinates")
 
@@ -568,7 +586,7 @@ class _Electrode(
         figure = electrode._current_collector.plot_right_left_view(**kwargs)
         figure.data = [trace for trace in figure.data if trace.name in (TRACE_NAME_FOIL, TRACE_NAME_TAB)]
 
-        if not electrode._is_anode_free:
+        if electrode._a_side_coating_coordinates is not None:
             figure.add_trace(electrode.right_left_a_side_coating_trace)
             figure.add_trace(electrode.right_left_b_side_coating_trace)
 
@@ -616,7 +634,7 @@ class _Electrode(
         figure = self.current_collector.plot_top_down_view(**kwargs)
         figure.data = [trace for trace in figure.data if trace.name in (TRACE_NAME_FOIL, TRACE_NAME_TAB)]
 
-        if not self._is_anode_free:
+        if self._a_side_coating_coordinates is not None:
             # Get the traces to add
             coating_trace = self.top_down_coating_trace
             insulation_trace = self.top_down_insulation_trace
@@ -661,8 +679,8 @@ class _Electrode(
             Custom y-axis range as [min, max]. If not provided, automatically calculated 
             based on electrode thickness and datum position with locked scaling for thin electrodes.
         """
-        # For anode-free electrodes, return the current collector cross-section directly
-        if self._is_anode_free:
+        # For a bare (anode-free) collector, return the current collector cross-section directly
+        if self._a_side_coating_coordinates is None:
             figure = self.plot_right_left_view(**kwargs)
             figure.data = [trace for trace in figure.data if trace.name in (TRACE_NAME_FOIL, TRACE_NAME_TAB)]
             return figure
@@ -810,7 +828,7 @@ class _Electrode(
         """
         Get the Plotly trace for the a side coated area.
         """
-        if self._is_anode_free:
+        if self._a_side_coating_coordinates is None:
             return None
 
         # get the coordinates
@@ -824,7 +842,7 @@ class _Electrode(
             name="A Side Coated Area",
             line=dict(width=1, color="black"),
             fill="toself",
-            fillcolor=self._formulation._color,
+            fillcolor=self._coating_color,
             legendgroup="A Side Coated Area",
             showlegend=True,
         )
@@ -836,7 +854,7 @@ class _Electrode(
         """
         Get the Plotly trace for the a side coated area.
         """
-        if self._is_anode_free:
+        if self._a_side_coating_coordinates is None:
             return None
 
         # get the coordinates
@@ -853,7 +871,7 @@ class _Electrode(
             name="A Side Coated Area",
             line=dict(width=1, color="black"),
             fill="toself",
-            fillcolor=self._formulation._color,
+            fillcolor=self._coating_color,
             legendgroup="A Side Coated Area",
             showlegend=True,
         )
@@ -865,7 +883,7 @@ class _Electrode(
         """
         Get the Plotly trace for the b side coated area.
         """
-        if self._is_anode_free:
+        if self._b_side_coating_coordinates is None:
             return None
 
         # get the coordinates
@@ -879,7 +897,7 @@ class _Electrode(
             name="B Side Coated Area",
             line=dict(width=1, color="black"),
             fill="toself",
-            fillcolor=self._formulation._color,
+            fillcolor=self._coating_color,
             legendgroup="B Side Coated Area",
             showlegend=True,
         )
@@ -891,7 +909,7 @@ class _Electrode(
         """
         Get the Plotly trace for the b side coated area.
         """
-        if self._is_anode_free:
+        if self._b_side_coating_coordinates is None:
             return None
 
         # get the coordinates
@@ -908,7 +926,7 @@ class _Electrode(
             name="B Side Coated Area",
             line=dict(width=1, color="black"),
             fill="toself",
-            fillcolor=self._formulation._color,
+            fillcolor=self._coating_color,
             legendgroup="B Side Coated Area",
             showlegend=True,
         )
@@ -923,7 +941,7 @@ class _Electrode(
     @property
     def top_down_coating_trace(self) -> go.Scatter:
         """Get the top-down Plotly trace for the visible coating side."""
-        if self._is_anode_free:
+        if self._a_side_coating_coordinates is None:
             return None
 
         side = self.current_collector.top_side
@@ -936,7 +954,7 @@ class _Electrode(
             mode="lines",
             name="A Side Coating" if side == "a" else "B Side Coating",
             line=dict(width=1, color="black"),
-            fillcolor=self.formulation.color,
+            fillcolor=self._coating_color,
             fill="toself",
         )
 
@@ -1105,6 +1123,13 @@ class _Electrode(
         return self._formulation
 
     @property
+    def _coating_color(self) -> str:
+        """Colour of the coating: the formulation's, or an anode-free anode's interlayer's."""
+        if not self._is_anode_free:
+            return self._formulation._color
+        return self._interlayer._color if self._interlayer is not None else COLOR_ANODE_FREE
+
+    @property
     def insulation_material(self) -> InsulationMaterial:
         """Get the insulation material, or None if not set."""
         return self._insulation_material
@@ -1206,7 +1231,9 @@ class _Electrode(
         its own: its range is the reach through whichever member it moves.
         """
         if self._is_anode_free:
-            return (0.0, 0.0)
+            # the setters are no-ops: an anode-free coating is its interlayer, if any
+            value = self.coating_thickness if field == "coating_thickness" else 0.0
+            return (value, value)
         density = self._calender_density_limits(hard)
         thickness = self._coating_thickness_limits(hard)
         k = UM_TO_CM * G_TO_mG  # (g/cm³)·µm -> mg/cm²
@@ -1452,7 +1479,7 @@ class _Electrode(
 
     def _porosity_reach(self, hard: bool) -> Tuple[float, float]:
         if self._is_anode_free:
-            return (0.0, 0.0)
+            return (self.porosity, self.porosity)
         low, high = self._coating_trio_reach("calender_density", hard)
         own_low, own_high = self._calender_density_limits(hard)
         limits = self._porosity_limits(hard)
@@ -1538,6 +1565,9 @@ class _Electrode(
             return
         self._is_anode_free = False
         self.validate_type(formulation, _ElectrodeFormulation, "formulation")
+        if self._interlayer is not None:  # an interlayer belongs to an anode-free anode
+            self._interlayer._set_parent(None)
+            self._interlayer = None
 
         # Porosity, not calender density, is what survives a formulation change.
         # :meth:`_calculate_porosity` derives porosity from the formulation's
@@ -1752,7 +1782,10 @@ class Anode(_Electrode):
     For anode-free designs, pass ``formulation=None`` (and omit ``mass_loading``
     and ``calender_density``).  The resulting electrode is a bare current
     collector with no areal capacity curve (``_areal_capacity_curve = None``).
-    The V = 0 integration is handled higher up in the cell hierarchy.
+    The V = 0 integration is handled higher up in the cell hierarchy.  An
+    anode-free anode may carry an ``interlayer`` (e.g. an Ag-C nucleation
+    layer): inert, it adds mass, cost and thickness, and is the anode's coating
+    geometrically (``coating_thickness``, the coating coordinates).
     """
 
     # An Anode is the one electrode that may be formulation-free
@@ -1768,6 +1801,7 @@ class Anode(_Electrode):
         insulation_thickness: float = 0.0,
         name: str = "Anode",
         porosity: Optional[float] = None,
+        interlayer: Optional[Interlayer] = None,
     ):
         """
         Initialize an object that represents an anode.
@@ -1795,6 +1829,9 @@ class Anode(_Electrode):
             The name of the anode (default is 'Anode').
         porosity : float or None
             The porosity of the coating in %, the alternative to ``calender_density``.
+        interlayer : Interlayer or None
+            An inert layer on an anode-free anode's collector, such as an Ag-C
+            nucleation layer.  Only for ``formulation=None``.
         ----------
         """
         if current_collector is None:
@@ -1812,6 +1849,26 @@ class Anode(_Electrode):
         )
 
         self._update_properties = True
+        if interlayer is not None:
+            self.interlayer = interlayer
+
+    @property
+    def interlayer(self) -> Optional[Interlayer]:
+        """The interlayer on an anode-free anode's collector, or None."""
+        return self._interlayer
+
+    @interlayer.setter
+    @calculate_all_properties
+    @propagating_setter()
+    def interlayer(self, interlayer: Optional[Interlayer]):
+        if interlayer is not None:
+            self.validate_type(interlayer, Interlayer, "interlayer")
+            if not self._is_anode_free:
+                raise ValueError(
+                    "An interlayer goes on an anode-free anode (formulation=None); "
+                    "a coated anode has none."
+                )
+        self._interlayer = interlayer
 
     @property
     def top_overhang(self) -> float:

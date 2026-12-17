@@ -15,6 +15,8 @@ from steer_opencell_design.Components.CurrentCollectors.Tabless import TablessCu
 from steer_opencell_design.Components.CurrentCollectors.Punched import PunchedCurrentCollector
 
 from steer_opencell_design.Components.Separators import Separator
+from steer_opencell_design.Components.Separators import SolidElectrolyteSeparator
+from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
 from steer_opencell_design.Constructions.Layups.Base import NPRatioControlMode
 from steer_opencell_design.Constructions.Layups.OverhangUtils import OverhangControlMode
 from steer_opencell_design.Constructions.Layups.Laminate import Laminate
@@ -2443,6 +2445,123 @@ class TestAnodeFreeLaminate(unittest.TestCase):
         deserialized = Laminate.deserialize(serialized)
         self.assertTrue(deserialized.anode._is_anode_free)
         self.assertIsNone(deserialized.anode.formulation)
+
+
+def _ssb_monolayer_parts(deposition):
+    """A composite cathode, a bare (anode-free) anode 2 mm larger, and a cathode-sized solid-electrolyte separator."""
+    nmc = CathodeMaterial.from_database("NMC811")
+    lpscl = SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+    cathode = Cathode(
+        formulation=CathodeFormulation(active_materials={nmc: 75}, solid_electrolytes={lpscl: 25}),
+        current_collector=PunchedCurrentCollector(
+            material=CurrentCollectorMaterial.from_database("Aluminum"),
+            width=50, height=60, tab_height=10, tab_width=15, tab_position=12, thickness=12,
+        ),
+        mass_loading=25,
+        porosity=8,
+    )
+    anode = Anode(
+        current_collector=PunchedCurrentCollector(
+            material=CurrentCollectorMaterial.from_database("Copper"),
+            width=52, height=62, tab_height=10, tab_width=15, tab_position=38, thickness=8,
+        )
+    )
+    separator = SolidElectrolyteSeparator(
+        solid_electrolytes={lpscl: 100}, thickness=30, deposition=deposition, width=50, length=60
+    )
+    return cathode, anode, separator
+
+
+class TestSolidElectrolyteSeparatorLayups(unittest.TestCase):
+    """How a separator's deposition sizes it in a layup, and the Z-fold's refusal."""
+
+    def _monolayer(self, deposition):
+        cathode, anode, separator = _ssb_monolayer_parts(deposition)
+        return MonoLayer(cathode=cathode, anode=anode, separator=separator)
+
+    def test_coated_separator_is_sized_against_the_cathode(self):
+        layup = self._monolayer("coated_on_cathode")
+        self.assertTrue(layup._separator_coated_on_cathode)
+        self.assertAlmostEqual(layup.separator.width_range[0], 50, places=10)
+        self.assertAlmostEqual(layup.separator.length_range[0], 60, places=10)
+
+    def test_freestanding_separator_is_sized_against_the_anode(self):
+        layup = self._monolayer("freestanding")
+        self.assertFalse(layup._separator_coated_on_cathode)
+        self.assertAlmostEqual(layup.separator.width_range[0], 52, places=10)
+
+    def test_a_deposition_change_resizes_the_ranges(self):
+        layup = self._monolayer("freestanding")
+        self.assertAlmostEqual(layup.separator.width_range[0], 52, places=10)
+        separator = layup.separator
+        separator.deposition = "coated_on_cathode"
+        separator.propagate_changes()
+        self.assertAlmostEqual(layup.separator.width_range[0], 50, places=10)
+        self.assertTrue(layup._separator_coated_on_cathode)
+
+    def test_z_fold_refuses_a_solid_electrolyte_separator(self):
+        cathode, anode, separator = _ssb_monolayer_parts("freestanding")
+        with self.assertRaisesRegex(TypeError, "cannot be folded"):
+            ZFoldMonoLayer(cathode=cathode, anode=anode, separator=separator)
+
+        polymer = Separator(
+            material=SeparatorMaterial(name="PE", density=0.94, specific_cost=2, porosity=45),
+            thickness=20, width=64, length=56,
+        )
+        layup = ZFoldMonoLayer(cathode=deepcopy(cathode), anode=deepcopy(anode), separator=polymer)
+        with self.assertRaisesRegex(TypeError, "cannot be folded"):
+            layup.separator = separator
+
+    def test_coated_laminate_sizes_both_separators_against_the_cathode(self):
+        lpscl = SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+        nmc = CathodeMaterial.from_database("NMC811")
+        aluminum = CurrentCollectorMaterial.from_database("Aluminum")
+        cathode = Cathode(
+            formulation=CathodeFormulation(active_materials={nmc: 75}, solid_electrolytes={lpscl: 25}),
+            current_collector=TablessCurrentCollector(
+                material=aluminum, width=60, length=1000, coated_width=55, thickness=12
+            ),
+            mass_loading=20,
+            porosity=10,
+        )
+        anode = Anode(
+            current_collector=TablessCurrentCollector(
+                material=CurrentCollectorMaterial.from_database("Copper"),
+                width=64, length=1100, coated_width=59, thickness=8,
+            )
+        )
+
+        def separator(deposition):
+            return SolidElectrolyteSeparator(
+                solid_electrolytes={lpscl: 100}, thickness=25, deposition=deposition, width=60, length=1000
+            )
+
+        coated = Laminate(
+            cathode=cathode, anode=anode,
+            top_separator=separator("coated_on_cathode"), bottom_separator=separator("coated_on_cathode"),
+        )
+        freestanding = Laminate(
+            cathode=deepcopy(cathode), anode=deepcopy(anode),
+            top_separator=separator("freestanding"), bottom_separator=separator("freestanding"),
+        )
+        self.assertEqual(coated.top_separator.width_range, coated.bottom_separator.width_range)
+        self.assertLess(coated.top_separator.width_range[0], freestanding.top_separator.width_range[0])
+
+        # an anode edit grows a freestanding separator to cover the anode, not a coated one
+        coated.anode = coated.anode
+        freestanding.anode = freestanding.anode
+        self.assertAlmostEqual(coated.top_separator.length, 1000, places=10)
+        self.assertGreaterEqual(freestanding.top_separator.length, 1100)
+
+        # each separator is sized by its own deposition
+        mixed = Laminate(
+            cathode=deepcopy(cathode), anode=deepcopy(anode),
+            top_separator=separator("freestanding"), bottom_separator=separator("coated_on_cathode"),
+        )
+        self.assertEqual(mixed.top_separator.width_range, freestanding.top_separator.width_range)
+        mixed.anode = mixed.anode
+        self.assertGreaterEqual(mixed.top_separator.length, 1100)
+        self.assertAlmostEqual(mixed.bottom_separator.length, 1000, places=10)
 
 
 if __name__ == "__main__":

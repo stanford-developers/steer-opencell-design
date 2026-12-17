@@ -18,7 +18,7 @@ from steer_opencell_design.Components.CurrentCollectors.Punched import (
     PunchedCurrentCollector,
 )
 from steer_opencell_design.Components.Electrodes import Anode, Cathode
-from steer_opencell_design.Components.Separators import Separator
+from steer_opencell_design.Components.Separators import Separator, SolidElectrolyteSeparator
 from steer_opencell_design.Constructions.Layups.Base import _Layup, ElectrodeOrientation, SEPARATOR_WIDTH_EXTENSION
 from steer_opencell_design.Utils.Ranges import shifted_range
 
@@ -107,17 +107,21 @@ class MonoLayer(_Layup):
             self._fit_tabs()
 
         super()._calculate_all_properties()
+        self._set_separator_ranges()
 
-        # set separator width/length ranges based on anode size
-        self._top_separator._set_width_range(self._anode, extended_range=SEPARATOR_WIDTH_EXTENSION)
-        self._top_separator._set_length_range(self._anode, extended_range=SEPARATOR_WIDTH_EXTENSION)
-        self._bottom_separator._set_width_range(self._anode, extended_range=SEPARATOR_WIDTH_EXTENSION)
-        self._bottom_separator._set_length_range(self._anode, extended_range=SEPARATOR_WIDTH_EXTENSION)
+    def _set_separator_ranges(self) -> None:
+        """Set the separators' width/length ranges from the anode's foil (the cathode's,
+        for a separator coated onto the cathode)."""
+        reference = self._cathode if self._separator_coated_on_cathode else self._anode
+        self._top_separator._set_width_range(reference, extended_range=SEPARATOR_WIDTH_EXTENSION)
+        self._top_separator._set_length_range(reference, extended_range=SEPARATOR_WIDTH_EXTENSION)
+        self._bottom_separator._set_width_range(reference, extended_range=SEPARATOR_WIDTH_EXTENSION)
+        self._bottom_separator._set_length_range(reference, extended_range=SEPARATOR_WIDTH_EXTENSION)
 
-        # Set canonical separator ranges based on anode current collector dimensions
+        # Set canonical separator ranges based on the same current collector's dimensions
         # For rotated separator: width -> x_foil_length, length -> y_foil_length
-        _x_foil_length = self._anode._current_collector._x_foil_length
-        _y_foil_length = self._anode._current_collector._y_foil_length
+        _x_foil_length = reference._current_collector._x_foil_length
+        _y_foil_length = reference._current_collector._y_foil_length
         self._canonical_separator._width_range = (_x_foil_length, _x_foil_length * 1.2)
         self._canonical_separator._length_range = (_y_foil_length, _y_foil_length * 1.2)
 
@@ -511,6 +515,7 @@ class MonoLayer(_Layup):
     @calculate_bulk_properties
     def separator(self, value: Separator):
         self._set_separator_common(value)
+        self._set_separator_ranges()  # its deposition may have changed
 
     def _set_separator_common(self, value: Separator):
         """Common logic for setting the separator on both MonoLayer and ZFoldMonoLayer.
@@ -644,6 +649,8 @@ class ZFoldMonoLayer(MonoLayer):
         name: str = "ZFoldMonoLayer",
     ):
         
+        self._check_foldable(separator)
+
         # tabs are refitted on edits, not while the layup is first built
         self._tab_fit_armed = False
 
@@ -735,8 +742,19 @@ class ZFoldMonoLayer(MonoLayer):
     @calculate_coordinates
     @calculate_bulk_properties
     def separator(self, value: Separator):
+        self._check_foldable(value)
         self._set_separator_common(value)
         self._constrain_separator_geometry()
+
+    @staticmethod
+    def _check_foldable(separator: Separator) -> None:
+        """Refuse a solid-electrolyte separator: a Z-fold folds a continuous web."""
+        if isinstance(separator, SolidElectrolyteSeparator):
+            raise TypeError(
+                "A Z-fold folds one continuous separator web between the electrodes, and a "
+                "solid-electrolyte separator cannot be folded. Use a MonoLayer (punched "
+                "stack) or a Laminate (wound)."
+            )
 
     @classmethod
     def from_monolayer(cls, monolayer: MonoLayer) -> "ZFoldMonoLayer":

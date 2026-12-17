@@ -20,11 +20,15 @@ from steer_core.Decorators.General import (
 )
 
 from steer_opencell_design.Materials.Other import SeparatorMaterial
+from steer_opencell_design.Materials.Binders import Binder
+from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
+from steer_opencell_design.Utils.Constants import MASS_FRACTION_SUM_TOLERANCE
 
 from steer_opencell_design.Components.Electrodes import _Electrode
 
-from typing import Tuple
+from typing import Dict, Optional, Tuple
 from copy import deepcopy
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -41,6 +45,10 @@ class Separator(
     SerializerMixin,
     ):
     """Porous separator membrane that electrically isolates the anode from the cathode while allowing ion transport. Manages separator geometry (length, width, thickness), coordinates, and Plotly visualization traces."""
+
+    # How the separator is made: a film or sheet is freestanding (see
+    # SolidElectrolyteSeparator for one coated onto the cathode)
+    _deposition = "freestanding"
 
     def __init__(
         self,
@@ -462,6 +470,11 @@ class Separator(
         return self._material
 
     @property
+    def deposition(self) -> str:
+        """How the separator is made: ``"freestanding"`` (a film or sheet)."""
+        return self._deposition
+
+    @property
     def thickness(self):
         """Get the separator thickness in um."""
         return self._thickness * M_TO_UM
@@ -520,3 +533,174 @@ class Separator(
         self.validate_positive_float(thickness, "Thickness")
         self._thickness = float(thickness) * UM_TO_M
 
+
+class SolidElectrolyteSeparator(Separator):
+    """A solid-electrolyte layer between the electrodes, e.g. Li6PS5Cl with a little binder.
+
+    Its material is derived from its composition and porosity: the density of
+    the solids (volume additivity) times ``1 - porosity``, the mass-weighted
+    cost, and the porosity. The mass, cost and pore volume then follow as for
+    any separator. Editing the material directly lasts until the composition or
+    porosity is next set.
+
+    ``deposition`` says how the layer is made:
+
+    * ``"freestanding"`` (default): a sheet, sized like any separator, against
+      the anode.
+    * ``"coated_on_cathode"``: coated onto the cathode, so it is sized against
+      the cathode and need not cover the anode, and a punched stack has no
+      separator outside its outermost anodes.
+
+    A Z-fold cannot take one: it folds a continuous separator web.
+    """
+
+    _DEPOSITIONS = ("freestanding", "coated_on_cathode")
+
+    def __init__(
+        self,
+        solid_electrolytes: Dict[SolidElectrolyte, float],
+        thickness: float,
+        binders: Optional[Dict[Binder, float]] = None,
+        porosity: float = 0.0,
+        deposition: str = "freestanding",
+        width: float = None,
+        length: float = None,
+        name: str = "Solid Electrolyte Separator",
+        datum: Tuple[float, float, float] = (0, 0, 0),
+    ):
+        """
+        Parameters
+        ----------
+        solid_electrolytes : Dict[SolidElectrolyte, float]
+            Solid electrolytes and their mass fractions in percent.
+        thickness : float
+            Thickness of the separator in um.
+        binders : Dict[Binder, float], optional
+            Binders and their mass fractions in percent.
+        porosity : float, optional
+            Porosity of the layer in % (default 0, fully dense).
+        deposition : str, optional
+            ``"freestanding"`` (default) or ``"coated_on_cathode"``.
+        width, length : float, optional
+            Dimensions of the separator in mm.
+        name : str, optional
+            Name of the separator.
+        datum : Tuple[float, float, float], optional
+            Datum point of the separator in mm.
+        """
+        self._update_properties = False
+        self.deposition = deposition
+        self.porosity = porosity
+        self.solid_electrolytes = solid_electrolytes
+        self.binders = binders if binders is not None else {}
+
+        super().__init__(
+            material=self._composite_material(),
+            thickness=thickness,
+            width=width,
+            length=length,
+            name=name,
+            datum=datum,
+        )
+
+    def _composite_material(self) -> SeparatorMaterial:
+        """The separator material the composition and porosity stand for."""
+        components = [*self._solid_electrolytes.items(), *self._binders.items()]
+        total = sum(fraction for _, fraction in components)
+        if not (1.0 - MASS_FRACTION_SUM_TOLERANCE <= total <= 1.0 + MASS_FRACTION_SUM_TOLERANCE):
+            warnings.warn(
+                f"The mass percentages of the solid-electrolyte separator should sum to 100%. "
+                f"Current sum: {round(total * 100, 1)}%",
+                UserWarning,
+            )
+        solids_density = 1.0 / sum(fraction / material._density for material, fraction in components)
+        return SeparatorMaterial(
+            name=" + ".join(material.name for material, _ in components),
+            density=solids_density * (1 - self._porosity) * KG_TO_G / M_TO_CM**3,
+            specific_cost=sum(fraction * material._specific_cost for material, fraction in components),
+            porosity=self._porosity * FRACTION_TO_PERCENT,
+            color=max(components, key=lambda item: item[1])[0]._color,
+        )
+
+    def _rebuild_material(self) -> None:
+        """Re-derive the material after the composition or porosity changed."""
+        if getattr(self, "_material", None) is None:
+            return  # still being constructed: the initializer sets it
+        self._material._set_parent(None)
+        self._material = self._composite_material()
+        self._material._set_parent(self, "material")
+
+    def _set_components(self, attribute: str, components, material_type, label: str) -> None:
+        """Validate and store one composition dict, then re-derive the material.
+
+        The members are copied, as ``Separator.material`` is, so a material shared
+        with another component is not re-parented away from it.
+        """
+        if isinstance(components, material_type):
+            # a member re-assigned by propagate_changes() after an edit: re-blend
+            components = {material: fraction * 100 for material, fraction in getattr(self, attribute).items()}
+        else:
+            self.validate_type(components, dict, label)
+            for material, fraction in components.items():
+                self.validate_type(material, material_type, label)
+                self.validate_percentage(fraction, f"Mass fraction for {material.name}")
+            components = {deepcopy(material): fraction for material, fraction in components.items()}
+        for material in getattr(self, attribute, {}):
+            if material not in components:
+                material._set_parent(None)
+        setattr(self, attribute, {material: fraction / 100 for material, fraction in components.items()})
+        for material in getattr(self, attribute):
+            material._set_parent(self, attribute[1:])
+        self._rebuild_material()
+
+    @property
+    def solid_electrolytes(self) -> Dict[SolidElectrolyte, float]:
+        """Solid electrolytes mapped to their mass fractions in percent."""
+        return {material: fraction * 100 for material, fraction in self._solid_electrolytes.items()}
+
+    @solid_electrolytes.setter
+    @calculate_all_properties
+    def solid_electrolytes(self, solid_electrolytes: Dict[SolidElectrolyte, float]) -> None:
+        if isinstance(solid_electrolytes, dict) and not solid_electrolytes:
+            raise ValueError("A solid-electrolyte separator needs at least one solid electrolyte.")
+        self._set_components("_solid_electrolytes", solid_electrolytes, SolidElectrolyte, "Solid electrolyte")
+
+    @property
+    def binders(self) -> Dict[Binder, float]:
+        """Binders mapped to their mass fractions in percent."""
+        return {material: fraction * 100 for material, fraction in self._binders.items()}
+
+    @binders.setter
+    @calculate_all_properties
+    def binders(self, binders: Dict[Binder, float]) -> None:
+        self._set_components("_binders", binders, Binder, "Binder")
+
+    @property
+    def porosity(self) -> float:
+        """Porosity of the layer in %."""
+        return self._porosity * FRACTION_TO_PERCENT
+
+    @property
+    def porosity_range(self) -> Tuple[float, float]:
+        """Allowable porosity range in %."""
+        return (0, 50)
+
+    @porosity.setter
+    @calculate_all_properties
+    def porosity(self, porosity: float) -> None:
+        self.validate_percentage(porosity, "Porosity")
+        if porosity >= 100:
+            raise ValueError("Separator porosity must be below 100%.")
+        self._porosity = porosity / 100
+        self._rebuild_material()
+
+    @property
+    def deposition(self) -> str:
+        """``"freestanding"`` (a sheet) or ``"coated_on_cathode"`` (coated onto the cathode)."""
+        return self._deposition
+
+    @deposition.setter
+    def deposition(self, deposition: str) -> None:
+        if deposition not in self._DEPOSITIONS:
+            raise ValueError(f"deposition must be one of {self._DEPOSITIONS}. Provided: {deposition!r}.")
+        self._deposition = deposition
