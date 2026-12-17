@@ -92,8 +92,12 @@ class _Stack(_ElectrodeAssembly):
         # set the starting z datum
         z_datum = 0
 
+        # a separator coated onto the cathode has no layer outside the outermost anodes
+        outer_separators = not self.layup._separator_coated_on_cathode
+
         # add bottom separator to stack
-        z_datum, stack = self.add_layer(stack, self.layup._bottom_separator, z_datum)
+        if outer_separators:
+            z_datum, stack = self.add_layer(stack, self.layup._bottom_separator, z_datum)
 
         # add anode to stack
         z_datum, stack = self.add_layer(stack, self.layup._anode, z_datum)
@@ -106,7 +110,8 @@ class _Stack(_ElectrodeAssembly):
             z_datum, stack = self.add_layer(stack, self.layup._anode, z_datum)
 
         # add top separator to stack
-        z_datum, stack = self.add_layer(stack, self.layup._top_separator, z_datum)
+        if outer_separators:
+            z_datum, stack = self.add_layer(stack, self.layup._top_separator, z_datum)
 
         self._stack = stack
 

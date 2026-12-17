@@ -121,6 +121,8 @@ class TestMaterialGetters(unittest.TestCase):
             ("get_separator_materials", "separator_materials"),
             ("get_tape_materials", "tape_materials"),
             ("get_prismatic_container_materials", "prismatic_container_materials"),
+            ("get_solid_electrolyte_materials", "solid_electrolyte_materials"),
+            ("get_interlayer_materials", "interlayer_materials"),
         ]
         for method_name, table_name in cases:
             with patch.object(

@@ -63,10 +63,22 @@ ranges.
 ``Anode(formulation=None, ...)`` with a ``V = 0`` voltage proxy and
 ``layup.np_ratio = inf``.  ``mass_loading`` and ``calender_density`` describe a
 coating, so they must be omitted when ``formulation`` is None and are required
-when it is not.  Only an ``Anode`` may be formulation-free.
+when it is not (``porosity`` may stand in for ``calender_density``: give one of
+the two).  Only an ``Anode`` may be formulation-free.  An anode-free anode may
+carry an inert ``Interlayer`` (e.g. an Ag-C nucleation layer): it adds mass,
+cost and thickness and is the anode's coating geometrically.
+
+**Solid-state convention:** a composite electrode carries its solid electrolyte
+in its formulation (``solid_electrolytes={...}``, as mass or, with
+``basis="volume"``, volume percentages); the separator is a
+``SolidElectrolyteSeparator`` (``deposition="freestanding"`` or
+``"coated_on_cathode"``); and a cell without liquid takes ``electrolyte=None``.
+``cell.ionic_pathway`` says what conducts ions through each layer, and an
+``IonicPathwayWarning`` names any layer with nothing to (a warning, not an
+error, so a design can pass through such a state while it is edited).
 """
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.
@@ -77,8 +89,8 @@ _register_tables()
 from .Materials.ActiveMaterials import CathodeMaterial, AnodeMaterial
 from .Materials.Binders import Binder
 from .Materials.ConductiveAdditives import ConductiveAdditive
-from .Materials.Electrolytes import Electrolyte
-from .Materials.Other import TapeMaterial, SeparatorMaterial, CurrentCollectorMaterial, PrismaticContainerMaterial, LaminateMaterial, InsulationMaterial, FlexFrameMaterial
+from .Materials.Electrolytes import Electrolyte, SolidElectrolyte
+from .Materials.Other import TapeMaterial, SeparatorMaterial, CurrentCollectorMaterial, PrismaticContainerMaterial, LaminateMaterial, InsulationMaterial, FlexFrameMaterial, InterlayerMaterial
 
 # import formulations
 from .Materials.Formulations import AnodeFormulation, CathodeFormulation
@@ -91,7 +103,8 @@ from .Components.CurrentCollectors.Tabless import TablessCurrentCollector
 
 # import electrodes
 from .Components.Electrodes import Cathode, Anode
-from .Components.Separators import Separator
+from .Components.Interlayers import Interlayer
+from .Components.Separators import Separator, SolidElectrolyteSeparator
 
 # import layups
 from .Constructions.Layups.Base import NPRatioControlMode
@@ -116,6 +129,7 @@ from .Constructions.Cells.CylindricalCell import CylindricalCell
 from .Constructions.Cells.PrismaticCell import PrismaticCell
 from .Constructions.Cells.PouchCell import PouchCell
 from .Constructions.Cells.FlexFrameCell import FlexFrameCell
+from .Constructions.Cells.Base import IonicPathwayWarning
 
 
 

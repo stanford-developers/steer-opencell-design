@@ -5,11 +5,16 @@ import unittest
 import warnings
 from copy import deepcopy
 
+import numpy as np
+
 from steer_opencell_design.Materials.Formulations import CathodeFormulation, AnodeFormulation
 from steer_opencell_design.Materials.ActiveMaterials import CathodeMaterial, AnodeMaterial
 from steer_opencell_design.Materials.Binders import Binder
 from steer_opencell_design.Materials.ConductiveAdditives import ConductiveAdditive
+from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
 from steer_core.Mixins.Serializer import SerializerMixin
+from steer_core.Mixins.Serializer import SchemaVersionError
+from unittest.mock import patch
 
 
 class TestSimpleCathodeFormulation(unittest.TestCase):
@@ -1675,6 +1680,306 @@ class TestSlotFactoryEdgeCases(unittest.TestCase):
             self.formulation.binder_1 = None
         self.assertEqual(len(self.formulation._binders), 0)
         self.assertIsNone(self.formulation.binder_1)
+
+
+def _composite_cathode_materials():
+    """NMC811, Li6PS5Cl, Super P and PVDF with fixed densities (g/cm³) and costs."""
+    nmc = CathodeMaterial.from_database("NMC811")
+    nmc.density = 4.8
+    nmc.specific_cost = 25.0
+    lpscl = SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+    carbon = ConductiveAdditive.from_database("Super P")
+    carbon.density = 2.0
+    carbon.specific_cost = 5.0
+    binder = Binder.from_database("PVDF")
+    binder.density = 1.78
+    binder.specific_cost = 10.0
+    return nmc, lpscl, carbon, binder
+
+
+class TestSolidElectrolyteSlot(unittest.TestCase):
+    """The ``solid_electrolytes`` collection of a composite (solid-state) formulation."""
+
+    def setUp(self):
+        self.nmc, self.lpscl, self.carbon, self.binder = _composite_cathode_materials()
+        self.formulation = CathodeFormulation(
+            active_materials={self.nmc: 75},
+            solid_electrolytes={self.lpscl: 22},
+            conductive_additives={self.carbon: 2},
+            binders={self.binder: 1},
+        )
+
+    def test_collection_and_slots(self):
+        self.assertEqual(self.formulation.solid_electrolytes, {self.lpscl: 22})
+        self.assertIs(self.formulation.solid_electrolyte_1, self.lpscl)
+        self.assertAlmostEqual(self.formulation.solid_electrolyte_1_weight, 22)
+        self.assertIsNone(self.formulation.solid_electrolyte_2)
+        self.assertIsNone(self.formulation.solid_electrolyte_2_weight)
+        self.assertEqual(self.formulation.solid_electrolyte_1_weight_range, (0, 100))
+
+    def test_density_and_cost_count_the_solid_electrolyte(self):
+        fractions = [(4.8, 25.0, 0.75), (1.8, 50.0, 0.22), (2.0, 5.0, 0.02), (1.78, 10.0, 0.01)]
+        expected_density = 1 / sum(w / rho for rho, _, w in fractions)
+        expected_cost = sum(c * w for _, c, w in fractions)
+        self.assertAlmostEqual(self.formulation.density, expected_density, places=10)
+        self.assertAlmostEqual(self.formulation.specific_cost, expected_cost, places=10)
+
+    def test_solid_electrolyte_dilutes_the_capacity(self):
+        """Only the active material stores charge: 75 % of NMC811's capacity."""
+        material_max = self.nmc._specific_capacity_curve[:, 0].max()
+        formulation_max = self.formulation._specific_capacity_curve[:, 0].max()
+        self.assertAlmostEqual(formulation_max, 0.75 * material_max, places=6)
+
+    def test_mass_and_cost_breakdowns_list_the_solid_electrolyte(self):
+        self.formulation.mass = 10.0
+        self.assertAlmostEqual(self.formulation.mass_breakdown["Li6PS5Cl"], 2.2, places=10)
+        self.assertAlmostEqual(self.formulation.cost_breakdown["Li6PS5Cl"], 2.2e-3 * 50.0, places=10)
+        self.assertAlmostEqual(sum(self.formulation.mass_breakdown.values()), 10.0, places=10)
+
+    def test_no_sum_warning_when_the_solid_electrolyte_completes_100(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            CathodeFormulation(
+                active_materials={self.nmc: 75},
+                solid_electrolytes={self.lpscl: 22},
+                conductive_additives={self.carbon: 2},
+                binders={self.binder: 1},
+            )
+
+    def test_slot_setters(self):
+        other = SolidElectrolyte(name="Li6PS5Cl0.5Br0.5", density=2.0, specific_cost=60.0)
+        self.formulation.solid_electrolyte_1 = other
+        self.assertIs(self.formulation.solid_electrolyte_1, other)
+        self.assertAlmostEqual(self.formulation.solid_electrolyte_1_weight, 22)
+        self.assertIs(other._get_parent(), self.formulation)
+        self.assertEqual(other._parent_attr_name, "solid_electrolyte_1")
+        self.assertIsNone(self.lpscl._get_parent())
+
+        self.formulation.solid_electrolyte_2 = self.lpscl
+        self.assertAlmostEqual(self.formulation.solid_electrolyte_2_weight, 0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # 105 % until the slot is removed
+            self.formulation.solid_electrolyte_2_weight = 5
+            self.assertAlmostEqual(self.formulation.solid_electrolytes[self.lpscl], 5)
+            self.formulation.solid_electrolyte_2 = None
+            self.formulation.solid_electrolyte_1 = None
+        self.assertEqual(self.formulation.solid_electrolytes, {})
+
+    def test_second_slot_needs_the_first(self):
+        formulation = CathodeFormulation(active_materials={self.nmc: 100})
+        with self.assertRaises(ValueError):
+            formulation.solid_electrolyte_2 = self.lpscl
+
+    def test_only_solid_electrolytes_are_accepted(self):
+        with self.assertRaises(TypeError):
+            CathodeFormulation(active_materials={self.nmc: 100}, solid_electrolytes={self.binder: 0})
+        with self.assertRaises(TypeError):
+            self.formulation.solid_electrolyte_1 = self.binder
+
+    def test_density_edit_propagates(self):
+        before = self.formulation.density
+        self.lpscl.density = 2.2
+        self.lpscl.propagate_changes()
+        self.assertGreater(self.formulation.density, before)
+
+    def test_duplicate_names_warn(self):
+        twin = SolidElectrolyte(name="Li6PS5Cl", density=1.9, specific_cost=40.0)
+        with self.assertWarns(UserWarning):
+            CathodeFormulation(
+                active_materials={self.nmc: 70},
+                solid_electrolytes={self.lpscl: 15, twin: 15},
+            )
+
+    def test_serialization_round_trip(self):
+        restored = CathodeFormulation.deserialize(self.formulation.serialize())
+        self.assertEqual(restored, self.formulation)
+        restored_lpscl = restored.solid_electrolyte_1
+        self.assertIsInstance(restored_lpscl, SolidElectrolyte)
+        self.assertIs(restored_lpscl._get_parent(), restored)
+        self.assertEqual(restored_lpscl._parent_attr_name, "solid_electrolyte_1")
+
+    def test_formulation_saved_before_solid_electrolytes_loads(self):
+        """A payload without the new attributes loads as a mass-based formulation."""
+        formulation = CathodeFormulation(
+            active_materials={self.nmc: 95}, binders={self.binder: 3}, conductive_additives={self.carbon: 2}
+        )
+        payload = formulation._to_dict()
+        del payload["_solid_electrolytes"], payload["_basis"]
+        restored = CathodeFormulation._from_dict(payload)
+        self.assertEqual(restored.solid_electrolytes, {})
+        self.assertEqual(restored.basis, "mass")
+        self.assertAlmostEqual(restored.density, formulation.density, places=12)
+        self.assertEqual(restored.mass_fractions, formulation.mass_fractions)
+
+    def test_anode_formulation_takes_solid_electrolytes(self):
+        graphite = AnodeMaterial.from_database("Synthetic Graphite")
+        formulation = AnodeFormulation(
+            active_materials={graphite: 70}, solid_electrolytes={self.lpscl: 30}
+        )
+        self.assertAlmostEqual(formulation.solid_electrolyte_1_weight, 30)
+
+
+class TestFormulationBasis(unittest.TestCase):
+    """Mass or volume fractions: what a formulation's numbers mean and what is held."""
+
+    def setUp(self):
+        self.nmc, self.lpscl, self.carbon, self.binder = _composite_cathode_materials()
+        self.by_mass = CathodeFormulation(
+            active_materials={self.nmc: 75},
+            solid_electrolytes={self.lpscl: 22},
+            conductive_additives={self.carbon: 2},
+            binders={self.binder: 1},
+        )
+
+    def _volume_twin(self):
+        nmc, lpscl, carbon, binder = _composite_cathode_materials()
+        volume = self.by_mass.volume_fractions
+        return CathodeFormulation(
+            active_materials={nmc: volume["NMC811"]},
+            solid_electrolytes={lpscl: volume["Li6PS5Cl"]},
+            conductive_additives={carbon: volume["Super P"]},
+            binders={binder: volume["PVDF"]},
+            basis="volume",
+        )
+
+    def test_default_basis_is_mass(self):
+        self.assertEqual(self.by_mass.basis, "mass")
+        self.assertEqual(
+            self.by_mass.mass_fractions,
+            {"NMC811": 75.0, "PVDF": 1.0, "Super P": 2.0, "Li6PS5Cl": 22.0},
+        )
+
+    def test_volume_fractions(self):
+        shares = {"NMC811": 0.75 / 4.8, "Li6PS5Cl": 0.22 / 1.8, "Super P": 0.02 / 2.0, "PVDF": 0.01 / 1.78}
+        total = sum(shares.values())
+        for name, share in shares.items():
+            self.assertAlmostEqual(self.by_mass.volume_fractions[name], 100 * share / total, places=10)
+        self.assertAlmostEqual(sum(self.by_mass.volume_fractions.values()), 100.0, places=10)
+
+    def test_volume_basis_builds_the_same_formulation(self):
+        by_volume = self._volume_twin()
+        self.assertEqual(by_volume.basis, "volume")
+        self.assertAlmostEqual(by_volume.density, self.by_mass.density, places=10)
+        self.assertAlmostEqual(by_volume.specific_cost, self.by_mass.specific_cost, places=10)
+        for name, fraction in self.by_mass.mass_fractions.items():
+            self.assertAlmostEqual(by_volume.mass_fractions[name], fraction, places=10)
+        np.testing.assert_allclose(
+            by_volume._specific_capacity_curve, self.by_mass._specific_capacity_curve, rtol=1e-12
+        )
+        by_volume.mass = 10.0
+        self.by_mass.mass = 10.0
+        for name, mass in self.by_mass.mass_breakdown.items():
+            self.assertAlmostEqual(by_volume.mass_breakdown[name], mass, places=10)
+
+    def test_volume_basis_getters_read_volume_percentages(self):
+        by_volume = self._volume_twin()
+        self.assertAlmostEqual(
+            by_volume.solid_electrolyte_1_weight, self.by_mass.volume_fractions["Li6PS5Cl"], places=10
+        )
+        self.assertAlmostEqual(
+            sum(by_volume.active_materials.values()), self.by_mass.volume_fractions["NMC811"], places=10
+        )
+
+    def test_setting_the_basis_re_expresses_without_changing(self):
+        density = self.by_mass.density
+        volume_fractions = self.by_mass.volume_fractions
+        self.by_mass.basis = "volume"
+        self.assertEqual(self.by_mass.basis, "volume")
+        self.assertAlmostEqual(self.by_mass.solid_electrolyte_1_weight, volume_fractions["Li6PS5Cl"], places=10)
+        self.assertAlmostEqual(self.by_mass.density, density, places=12)
+        self.by_mass.basis = "mass"
+        self.assertAlmostEqual(self.by_mass.solid_electrolyte_1_weight, 22.0, places=10)
+        self.assertAlmostEqual(self.by_mass.active_material_1_weight, 75.0, places=10)
+
+    def test_density_change_holds_the_volume_fractions(self):
+        by_volume = self._volume_twin()
+        before = by_volume.volume_fractions
+        lpscl = by_volume.solid_electrolyte_1
+        lpscl.density = 2.2
+        lpscl.propagate_changes()
+        for name, fraction in before.items():
+            self.assertAlmostEqual(by_volume.volume_fractions[name], fraction, places=10)
+        self.assertGreater(by_volume.mass_fractions["Li6PS5Cl"], 22.0)
+
+    def test_density_change_holds_the_mass_fractions(self):
+        before = self.by_mass.mass_fractions
+        self.lpscl.density = 2.2
+        self.lpscl.propagate_changes()
+        self.assertEqual(self.by_mass.mass_fractions, before)
+
+    def test_sum_warning_names_the_basis(self):
+        nmc, lpscl, _, _ = _composite_cathode_materials()
+        with self.assertWarnsRegex(UserWarning, "volume percentages"):
+            CathodeFormulation(active_materials={nmc: 50}, solid_electrolytes={lpscl: 40}, basis="volume")
+
+    def test_invalid_basis(self):
+        with self.assertRaises(ValueError):
+            CathodeFormulation(active_materials={self.nmc: 100}, basis="weight")
+        with self.assertRaises(ValueError):
+            self.by_mass.basis = "molar"
+
+    def test_serialization_keeps_the_basis(self):
+        by_volume = self._volume_twin()
+        restored = CathodeFormulation.deserialize(by_volume.serialize())
+        self.assertEqual(restored.basis, "volume")
+        self.assertEqual(restored, by_volume)
+
+
+class TestFormulationSlotRemovalAndVersioning(unittest.TestCase):
+    """A removed slot re-parents the materials after it; a volume-based save is versioned."""
+
+    def setUp(self):
+        self.nmc, self.lpscl, self.carbon, self.binder = _composite_cathode_materials()
+
+    def test_removing_a_slot_keeps_the_survivor_editable(self):
+        other = SolidElectrolyte(name="Li6PS5Br", density=2.0, specific_cost=60.0)
+        formulation = CathodeFormulation(
+            active_materials={self.nmc: 70}, solid_electrolytes={self.lpscl: 10, other: 20}
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # 90 % once a slot is gone
+            formulation.solid_electrolyte_1 = None
+            self.assertEqual(other._parent_attr_name, "solid_electrolyte_1")
+            other.density = 2.1
+            other.propagate_changes()
+        self.assertAlmostEqual(formulation.solid_electrolytes[other], 20, places=10)
+
+    def test_removing_a_binder_keeps_the_survivor_editable(self):
+        cmc = Binder(name="CMC", density=1.5, specific_cost=8.0)
+        formulation = CathodeFormulation(active_materials={self.nmc: 90}, binders={self.binder: 4, cmc: 6})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            formulation.binder_1 = None
+            cmc.density = 1.6
+            cmc.propagate_changes()
+        self.assertAlmostEqual(formulation.binders[cmc], 6, places=10)
+
+    def test_only_a_volume_based_formulation_is_versioned(self):
+        by_mass = CathodeFormulation(active_materials={self.nmc: 78}, solid_electrolytes={self.lpscl: 22})
+        by_volume = CathodeFormulation(
+            active_materials={deepcopy(self.nmc): 50}, solid_electrolytes={deepcopy(self.lpscl): 50}, basis="volume"
+        )
+        self.assertEqual(by_mass._version_marker(), {})
+        self.assertEqual(by_volume._version_marker(), {"__schema_version__": 1})
+
+    def test_an_engine_without_the_volume_basis_refuses_a_volume_based_save(self):
+        by_volume = CathodeFormulation(
+            active_materials={self.nmc: 50}, solid_electrolytes={self.lpscl: 50}, basis="volume"
+        )
+        blob = by_volume.serialize()
+        with patch.object(CathodeFormulation, "_schema_version", 0):
+            with self.assertRaises(SchemaVersionError):
+                CathodeFormulation.deserialize(blob)
+
+    def test_setting_the_basis_recomputes(self):
+        formulation = CathodeFormulation(
+            active_materials={self.nmc: 75}, solid_electrolytes={self.lpscl: 22},
+            conductive_additives={self.carbon: 2}, binders={self.binder: 1},
+        )
+        formulation.basis = "volume"
+        density = formulation._density
+        formulation._calculate_all_properties()
+        self.assertEqual(formulation._density, density)
 
 
 if __name__ == "__main__":
