@@ -131,7 +131,7 @@ class _Cell(
         reference_electrode_assembly: _ElectrodeAssembly,
         encapsulation: _Container,
         n_electrode_assembly: int,
-        electrolyte: Electrolyte,
+        electrolyte: Optional[Electrolyte],
         electrolyte_overfill: float,
         operating_voltage_window: Tuple[float, float] = (None, None),
         name: str = "Cell",
@@ -178,12 +178,14 @@ class _Cell(
         """Warn (``IonicPathwayWarning``) when a layer has nothing to conduct ions through it."""
         gaps = [layer for layer, conductor in self.ionic_pathway.items() if conductor == "none"]
         if gaps:
+            remedy = (
+                "give the cell a liquid electrolyte" if self._electrolyte is None
+                else "give it pores the liquid electrolyte can fill"
+            )
             warnings.warn(
-                f"{self.name}: ions have no path through the {' or the '.join(gaps)}. A layer "
-                "conducts ions through a solid electrolyte in it, or through a liquid "
-                "electrolyte in its pores"
-                + ("" if self._electrolyte is not None else ", and this cell has no liquid electrolyte")
-                + ".",
+                f"{self.name}: nothing conducts ions through the {' or the '.join(gaps)}. "
+                "Add a solid electrolyte (solid_electrolytes in its formulation, or a "
+                f"SolidElectrolyteSeparator), or {remedy}.",
                 IonicPathwayWarning,
             )
 
@@ -1265,10 +1267,10 @@ class _Cell(
         ``"liquid"``, both (``"solid (<names>) + liquid"``) or ``"none"``. An
         anode needs no conductor of its own when it is anode-free (``"not
         required (anode-free)"``: the metal plates at its collector or
-        interlayer) or a dense coating, such as a metal or alloy film (``"not
-        required (dense)"``). Keys: ``"cathode coating"``, ``"separator"``
-        (``"bottom separator"`` and ``"top separator"`` for a laminate) and
-        ``"anode coating"``.
+        interlayer) or when its coating is active material alone, as a metal or
+        alloy film is (``"not required (active material only)"``). Keys:
+        ``"cathode coating"``, ``"separator"`` (``"bottom separator"`` and
+        ``"top separator"`` for a laminate) and ``"anode coating"``.
         """
         layup = self._reference_electrode_assembly._layup
         liquid = self._electrolyte is not None
@@ -1298,8 +1300,9 @@ class _Cell(
             pathway["anode coating"] = "not required (anode-free)"
         else:
             pathway["anode coating"] = coating(anode)
-            if pathway["anode coating"] == "none" and anode._porosity <= OPEN_POROSITY_MINIMUM:
-                pathway["anode coating"] = "not required (dense)"
+            inactive = [*anode._formulation._binders.values(), *anode._formulation._conductive_additives.values()]
+            if pathway["anode coating"] == "none" and not any(fraction > 0 for fraction in inactive):
+                pathway["anode coating"] = "not required (active material only)"
         return pathway
 
     @property
@@ -1310,8 +1313,9 @@ class _Cell(
     @property
     def electrolyte_system(self) -> str:
         """``"liquid"``, ``"solid"``, ``"hybrid"`` (both) or ``"none"``: what conducts ions in the cell."""
-        solid = any(conductor.startswith("solid") for conductor in self.ionic_pathway.values())
-        liquid = self._electrolyte is not None
+        conductors = self.ionic_pathway.values()
+        solid = any(conductor.startswith("solid") for conductor in conductors)
+        liquid = any(conductor.endswith("liquid") for conductor in conductors)
         if liquid and solid:
             return "hybrid"
         if liquid:
@@ -1903,8 +1907,9 @@ class _Cell(
         if value is not None:
             self.validate_type(value, Electrolyte, "electrolyte")
 
-        # check if it has a volume
-        if self._update_properties and value is not None and getattr(value, "_volume", None) and self._pore_volume:
+        # check if it has a volume (re-derives the overfill only when replacing a liquid:
+        # a cell without one fills its pores with the overfill it has)
+        if self._update_properties and self._electrolyte is not None and hasattr(value, "_volume") and value._volume is not None and value._volume > 0:
             self._electrolyte_overfill = (value._volume / self._pore_volume) - 1
 
         # assign

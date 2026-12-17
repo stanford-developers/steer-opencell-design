@@ -131,13 +131,13 @@ and rolls carry it.
 ## Cells without liquid electrolyte
 
 A cell takes `electrolyte=None`: its pores stay empty and the breakdowns have
-no `"Electrolyte"` entry. `FlexFrameCell` takes `electrolyte` too (its old
-argument name, `catholyte`, still works).
+no `"Electrolyte"` entry. `FlexFrameCell` takes `electrolyte` too, `None`
+by default (its old argument name, `catholyte`, still works).
 
 `cell.ionic_pathway` says what conducts ions through each layer: a solid
 electrolyte in it, the liquid electrolyte in its pores, both, or nothing
-(`"none"`). An anode needs no conductor of its own when it is anode-free or a
-dense metal or alloy film. `cell.electrolyte_system` is `"liquid"`,
+(`"none"`). An anode needs no conductor of its own when it is anode-free or
+its coating is active material alone, as a metal or alloy film is. `cell.electrolyte_system` is `"liquid"`,
 `"solid"`, `"hybrid"` or `"none"`, and `cell.ionic_pathway_complete` is true
 when no layer reads `"none"`. A recompute that finds such a layer emits an
 `IonicPathwayWarning` naming it: a warning, not an error, so a design can pass

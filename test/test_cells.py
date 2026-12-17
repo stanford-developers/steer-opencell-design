@@ -4900,12 +4900,12 @@ class TestSolidStateCell(unittest.TestCase):
         messages = [str(w.message) for w in _ionic_warnings(caught)]
         self.assertTrue(messages)
         self.assertIn("cathode coating", messages[0])
-        self.assertIn("no liquid electrolyte", messages[0])
+        self.assertIn("give the cell a liquid electrolyte", messages[0])
         self.assertEqual(cell.ionic_pathway["cathode coating"], "none")
         self.assertFalse(cell.ionic_pathway_complete)
 
-    def test_a_dense_anode_needs_no_conductor(self):
-        """A dense metal or alloy anode (e.g. lithium foil) conducts through itself."""
+    def test_a_metal_anode_needs_no_conductor(self):
+        """An anode coating of active material alone (e.g. lithium foil) conducts through itself."""
         lithium = ocd.AnodeMaterial(
             name="Lithium Metal",
             specific_capacity_curves=pd.DataFrame({
@@ -4920,12 +4920,29 @@ class TestSolidStateCell(unittest.TestCase):
             formulation=ocd.AnodeFormulation(active_materials={lithium: 100}),
             current_collector=deepcopy(layup.anode.current_collector),
             mass_loading=1.0,
-            porosity=0,
+            porosity=1,  # not quite dense: the rule is the composition, not the porosity
         )
         layup.anode = anode
         layup.propagate_changes()
-        self.assertEqual(self.cell.ionic_pathway["anode coating"], "not required (dense)")
+        self.assertEqual(self.cell.ionic_pathway["anode coating"], "not required (active material only)")
         self.assertTrue(self.cell.ionic_pathway_complete)
+
+    def test_a_dense_composite_anode_needs_a_conductor(self):
+        graphite = ocd.AnodeMaterial.from_database("Synthetic Graphite")
+        layup = self.cell.reference_electrode_assembly.layup
+        layup.anode = ocd.Anode(
+            formulation=ocd.AnodeFormulation(
+                active_materials={graphite: 95}, binders={ocd.Binder(name="PVDF", density=1.78, specific_cost=10.0): 5}
+            ),
+            current_collector=deepcopy(layup.anode.current_collector),
+            mass_loading=10,
+            porosity=0,
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            layup.propagate_changes()
+        self.assertEqual(self.cell.ionic_pathway["anode coating"], "none")
+        self.assertTrue(_ionic_warnings(caught))
 
     def test_strict_mode_raises(self):
         with warnings.catch_warnings():
@@ -4944,6 +4961,28 @@ class TestSolidStateCell(unittest.TestCase):
         self.cell.electrolyte = None
         self.assertEqual(self.cell.electrolyte_system, "solid")
         self.assertNotIn("Electrolyte", self.cell.mass_breakdown)
+
+    def test_a_liquid_set_back_keeps_the_overfill(self):
+        """Adding a liquid to a cell without one fills its pores with the cell's overfill,
+        whatever volume the liquid object carries from an earlier cell."""
+        self.cell.electrolyte = self.liquid
+        overfill = self.cell.electrolyte_overfill
+        self.cell.electrolyte = None
+        cathode = self.cell.reference_electrode_assembly.layup.cathode
+        cathode.porosity = 20
+        cathode.propagate_changes()
+        self.cell.electrolyte = self.liquid
+        self.assertAlmostEqual(self.cell.electrolyte_overfill, overfill, places=10)
+
+    def test_a_liquid_with_no_pores_to_fill_conducts_nowhere(self):
+        layup = self.cell.reference_electrode_assembly.layup
+        layup.cathode.porosity = 0
+        layup.cathode.propagate_changes()
+        separator = layup.separator
+        separator.porosity = 0
+        separator.propagate_changes()
+        self.cell.electrolyte = self.liquid
+        self.assertEqual(self.cell.electrolyte_system, "solid")
 
     def test_serialization_round_trip(self):
         restored = ocd.PouchCell.deserialize(self.cell.serialize())
@@ -5001,11 +5040,10 @@ class TestFlexFrameCellElectrolyte(unittest.TestCase):
         self.assertEqual(by_old_name.electrolyte.name, "gel catholyte")
         self.assertAlmostEqual(by_old_name.mass, by_new_name.mass, places=12)
 
-    def test_electrolyte_is_required_once(self):
+    def test_electrolyte_defaults_to_none_and_is_given_once(self):
+        self.assertIsNone(self._cell().electrolyte)
         with self.assertRaises(TypeError):
-            self._cell()
-        with self.assertRaises(TypeError):
-            self._cell(electrolyte=None, catholyte=self.gel)
+            self._cell(electrolyte=deepcopy(self.gel), catholyte=self.gel)
 
 
 if __name__ == "__main__":
