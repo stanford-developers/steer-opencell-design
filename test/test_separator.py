@@ -6,6 +6,9 @@ import unittest
 import numpy as np
 from steer_opencell_design.Components.Separators import Separator
 from steer_opencell_design.Materials.Other import SeparatorMaterial
+from steer_opencell_design.Components.Separators import SolidElectrolyteSeparator
+from steer_opencell_design.Materials.Binders import Binder
+from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
 import plotly.graph_objects as go
 import plotly.io as pio
 import pandas as pd
@@ -685,6 +688,86 @@ class TestSeparator(unittest.TestCase):
         self.assertAlmostEqual(deserialized_sep.mass, original_mass * 2, places=2)
         self.assertAlmostEqual(deserialized_sep.cost, original_cost * 2, places=2)
         self.assertAlmostEqual(deserialized_sep.area, original_area * 2, places=2)
+
+
+class TestSolidElectrolyteSeparator(unittest.TestCase):
+    """A separator whose material is derived from a solid electrolyte, binder and porosity."""
+
+    def setUp(self):
+        self.lpscl = SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+        self.binder = Binder(name="NBR", density=1.0, specific_cost=10.0)
+        self.separator = SolidElectrolyteSeparator(
+            solid_electrolytes={self.lpscl: 97},
+            binders={self.binder: 3},
+            thickness=30,
+            porosity=5,
+            width=50,
+            length=60,
+        )
+
+    def test_derived_material(self):
+        solids = 1 / (0.97 / 1.8 + 0.03 / 1.0)
+        material = self.separator.material
+        self.assertIsInstance(material, SeparatorMaterial)
+        self.assertAlmostEqual(material.density, solids * 0.95, places=10)
+        self.assertAlmostEqual(material.specific_cost, 0.97 * 50 + 0.03 * 10, places=10)
+        self.assertAlmostEqual(material.porosity, 5, places=10)
+        self.assertEqual(material.name, "Li6PS5Cl + NBR")
+
+    def test_mass_cost_and_pore_volume(self):
+        solids = 1 / (0.97 / 1.8 + 0.03 / 1.0)
+        volume = 5.0 * 6.0 * 30e-4  # cm³
+        self.assertAlmostEqual(self.separator.mass, volume * solids * 0.95, places=10)
+        self.assertAlmostEqual(self.separator.cost, self.separator.mass / 1000 * (0.97 * 50 + 0.03 * 10), places=12)
+        self.assertAlmostEqual(self.separator.pore_volume, volume * 0.05 * 1000, places=8)  # mm³
+
+    def test_dense_separator(self):
+        dense = SolidElectrolyteSeparator(solid_electrolytes={self.lpscl: 100}, thickness=20, width=10, length=10)
+        self.assertEqual(dense.porosity, 0)
+        self.assertAlmostEqual(dense.material.density, 1.8, places=10)
+        self.assertEqual(dense.pore_volume, 0)
+
+    def test_deposition(self):
+        self.assertEqual(self.separator.deposition, "freestanding")
+        self.separator.deposition = "coated_on_cathode"
+        self.assertEqual(self.separator.deposition, "coated_on_cathode")
+        with self.assertRaises(ValueError):
+            self.separator.deposition = "sputtered"
+        plain = Separator(material=SeparatorMaterial.from_database(name="Nafion"), thickness=25)
+        self.assertEqual(plain.deposition, "freestanding")
+
+    def test_composition_setters_re_derive_the_material(self):
+        mass = self.separator.mass
+        self.separator.porosity = 20
+        self.assertAlmostEqual(self.separator.mass, mass * 0.80 / 0.95, places=10)
+        with self.assertWarns(UserWarning):  # 97 % left: does not sum to 100
+            self.separator.binders = {}
+        self.separator.solid_electrolytes = {self.lpscl: 100}
+        self.assertAlmostEqual(self.separator.material.density, 1.8 * 0.80, places=10)
+
+    def test_member_edit_propagates(self):
+        mass = self.separator.mass
+        self.lpscl.density = 2.0
+        self.lpscl.propagate_changes()
+        self.assertGreater(self.separator.mass, mass)
+        self.binder.specific_cost = 100.0
+        self.binder.propagate_changes()
+        self.assertAlmostEqual(self.separator.material.specific_cost, 0.97 * 50 + 0.03 * 100, places=10)
+
+    def test_validation(self):
+        with self.assertRaises(ValueError):
+            SolidElectrolyteSeparator(solid_electrolytes={}, thickness=20)
+        with self.assertRaises(TypeError):
+            SolidElectrolyteSeparator(solid_electrolytes={self.binder: 100}, thickness=20)
+        with self.assertRaises(ValueError):
+            self.separator.porosity = 100
+
+    def test_serialization_round_trip(self):
+        restored = SolidElectrolyteSeparator.deserialize(self.separator.serialize())
+        self.assertEqual(restored, self.separator)
+        lpscl = next(iter(restored.solid_electrolytes))
+        self.assertIs(lpscl._get_parent(), restored)
+        self.assertEqual(lpscl._parent_attr_name, "solid_electrolytes")
 
 
 if __name__ == "__main__":

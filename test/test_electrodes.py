@@ -20,6 +20,8 @@ from steer_opencell_design.Materials.ActiveMaterials import CathodeMaterial, Ano
 from steer_opencell_design.Materials.Binders import Binder
 from steer_opencell_design.Materials.ConductiveAdditives import ConductiveAdditive
 from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
+from steer_opencell_design.Components.Interlayers import Interlayer
+from steer_opencell_design.Materials.Other import InterlayerMaterial
 
 from steer_core.Constants.Units import UM_TO_CM, G_TO_mG
 
@@ -1610,3 +1612,100 @@ class TestElectrodePorosityInput(unittest.TestCase):
 
         liquid = self._cathode(formulation=self.liquid, porosity=30)
         self.assertEqual(liquid.porosity_range[0], 15)
+
+
+class TestAnodeInterlayer(unittest.TestCase):
+    """An inert interlayer (e.g. Ag-C) on an anode-free anode's collector."""
+
+    def setUp(self):
+        self.silver = InterlayerMaterial(name="Silver", density=10.49, specific_cost=900.0)
+        self.carbon = ConductiveAdditive(name="Carbon black", density=2.0, specific_cost=5.0)
+        self.binder = Binder(name="PVDF", density=1.78, specific_cost=10.0)
+        self.interlayer = Interlayer(
+            materials={self.silver: 25, self.carbon: 68, self.binder: 7}, thickness=10, porosity=40
+        )
+        self.collector = PunchedCurrentCollector(
+            material=CurrentCollectorMaterial.from_database("Copper"),
+            width=52, height=52, tab_height=10, tab_width=15, tab_position=36, thickness=8,
+        )
+        self.anode = Anode(current_collector=deepcopy(self.collector), interlayer=self.interlayer)
+        self.bare = Anode(current_collector=deepcopy(self.collector))
+
+    def test_interlayer_blend(self):
+        solids = 1 / (0.25 / 10.49 + 0.68 / 2.0 + 0.07 / 1.78)
+        self.assertAlmostEqual(self.interlayer.density, solids, places=10)
+        self.assertAlmostEqual(self.interlayer.specific_cost, 0.25 * 900 + 0.68 * 5 + 0.07 * 10, places=10)
+        self.assertAlmostEqual(self.interlayer.areal_mass, solids * 0.6 * 10e-4 * 1000, places=10)  # mg/cm²
+        self.assertEqual(self.interlayer.color, self.carbon.color)
+
+    def test_anode_stays_anode_free(self):
+        self.assertTrue(self.anode._is_anode_free)
+        self.assertIsNone(self.anode.formulation)
+        self.assertIsNone(self.anode.areal_capacity_curve)
+        self.assertIs(self.anode.interlayer, self.interlayer)
+
+    def test_thickness_mass_cost_and_pores(self):
+        self.assertAlmostEqual(self.anode.thickness, 8 + 2 * 10, places=10)
+        self.assertAlmostEqual(self.anode.coating_thickness, 10, places=10)
+        self.assertAlmostEqual(self.anode.porosity, 40, places=10)
+        area = self.collector.coated_area  # cm², both faces
+        interlayer_mass = self.interlayer.areal_mass * area / 1000
+        self.assertAlmostEqual(self.anode.mass, self.bare.mass + interlayer_mass, places=10)
+        self.assertAlmostEqual(self.anode.cost, self.bare.cost + interlayer_mass / 1000 * self.interlayer.specific_cost, places=12)
+        self.assertAlmostEqual(sum(self.anode.mass_breakdown["Interlayer"].values()), interlayer_mass, places=10)
+        self.assertAlmostEqual(self.anode._pore_volume, area * 1e-4 * 10e-6 * 0.4, places=15)
+        self.assertEqual(self.bare._pore_volume, 0)
+
+    def test_drawn_as_the_anode_coating(self):
+        self.assertIsNotNone(self.anode.a_side_coating_coordinates)
+        trace = self.anode.right_left_a_side_coating_trace
+        self.assertEqual(trace.fillcolor, self.interlayer.color)
+        self.assertIsNotNone(self.anode.top_down_coating_trace)
+        self.assertIsNotNone(self.anode.plot_cross_section())
+        self.assertIsNone(self.bare.right_left_a_side_coating_trace)
+
+    def test_ranges_hold_the_values(self):
+        """The coating setters are no-ops on an anode-free anode: their ranges are the values."""
+        self.assertEqual(self.anode.coating_thickness_range, (self.anode.coating_thickness,) * 2)
+        self.assertEqual(self.anode.porosity_range, (self.anode.porosity,) * 2)
+        self.assertEqual(self.anode.mass_loading_range, (0.0, 0.0))
+        self.assertEqual(self.bare.coating_thickness_range, (0.0, 0.0))
+
+    def test_interlayer_edit_propagates(self):
+        self.interlayer.thickness = 5
+        self.interlayer.propagate_changes()
+        self.assertAlmostEqual(self.anode.thickness, 8 + 2 * 5, places=10)
+
+    def test_interlayer_can_be_removed(self):
+        self.anode.interlayer = None
+        self.assertAlmostEqual(self.anode.thickness, 8, places=10)
+        self.assertAlmostEqual(self.anode.mass, self.bare.mass, places=12)
+        self.assertNotIn("Interlayer", self.anode.mass_breakdown)
+
+    def test_only_an_anode_free_anode_takes_one(self):
+        graphite = AnodeMaterial.from_database("Synthetic Graphite")
+        with self.assertRaises(ValueError):
+            Anode(
+                formulation=AnodeFormulation(active_materials={graphite: 100}),
+                current_collector=deepcopy(self.collector),
+                mass_loading=10, calender_density=1.5, interlayer=self.interlayer,
+            )
+
+    def test_a_formulation_replaces_the_interlayer(self):
+        graphite = AnodeMaterial.from_database("Synthetic Graphite")
+        self.anode.formulation = AnodeFormulation(active_materials={graphite: 100})
+        self.assertIsNone(self.anode.interlayer)
+        self.assertFalse(self.anode._is_anode_free)
+
+    def test_serialization_round_trip(self):
+        restored = Anode.deserialize(self.anode.serialize())
+        self.assertEqual(restored, self.anode)
+        self.assertIs(restored.interlayer._get_parent(), restored)
+        self.assertEqual(restored.interlayer._parent_attr_name, "interlayer")
+
+    def test_anode_saved_before_interlayers_loads(self):
+        payload = self.bare._to_dict()
+        payload.pop("_interlayer", None)
+        restored = Anode._from_dict(payload)
+        self.assertIsNone(restored.interlayer)
+        self.assertAlmostEqual(restored.thickness, 8, places=10)

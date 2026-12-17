@@ -83,9 +83,11 @@ class Laminate(_Layup):
         # First call parent method to calculate all standard properties
         super()._calculate_all_properties()
         
-        # set separator width/length ranges based on electrode sizes
-        self._top_separator._set_width_range(self._anode, extended_range=SEPARATOR_WIDTH_EXTENSION)
-        self._top_separator._set_length_range(self._anode, extended_range=SEPARATOR_LENGTH_EXTENSION)
+        # set separator width/length ranges based on electrode sizes (both on the
+        # cathode's, for a separator coated onto the cathode)
+        top_reference = self._cathode if self._separator_coated_on_cathode else self._anode
+        self._top_separator._set_width_range(top_reference, extended_range=SEPARATOR_WIDTH_EXTENSION)
+        self._top_separator._set_length_range(top_reference, extended_range=SEPARATOR_LENGTH_EXTENSION)
         self._bottom_separator._set_width_range(self._cathode, extended_range=SEPARATOR_WIDTH_EXTENSION)
         self._bottom_separator._set_length_range(self._cathode, extended_range=SEPARATOR_LENGTH_EXTENSION)
 

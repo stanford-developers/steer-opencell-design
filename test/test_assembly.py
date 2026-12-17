@@ -38,6 +38,10 @@ from steer_opencell_design import (
     SeparatorMaterial,
     InsulationMaterial,
     TapeMaterial,
+    SolidElectrolyte,
+    SolidElectrolyteSeparator,
+    Interlayer,
+    InterlayerMaterial,
 )
 from steer_core.Constants.Units import M_TO_MM, MM_TO_M
 from steer_core.Constants.Universal import TWO_PI
@@ -3378,6 +3382,67 @@ class TestAnodeFreePunchedStack(unittest.TestCase):
         self.stack.layup.cathode.mass_loading = 20
         self.stack.layup.cathode.propagate_changes()
         self.assertGreater(self.stack.mass, old_mass)
+
+
+class TestSolidElectrolyteAssemblies(unittest.TestCase):
+    """Sulfide anode-free stacks and rolls: no outer coated separators, interlayer thickness."""
+
+    @staticmethod
+    def _parts(deposition, interlayer):
+        lpscl = SolidElectrolyte(name="Li6PS5Cl", density=1.8, specific_cost=50.0)
+        nmc = CathodeMaterial.from_database("NMC811")
+        cathode = Cathode(
+            formulation=CathodeFormulation(active_materials={nmc: 75}, solid_electrolytes={lpscl: 25}),
+            current_collector=PunchedCurrentCollector(
+                material=CurrentCollectorMaterial.from_database("Aluminum"),
+                width=50, height=60, tab_height=10, tab_width=15, tab_position=12, thickness=12,
+            ),
+            mass_loading=25,
+            porosity=8,
+        )
+        seed = None
+        if interlayer:
+            seed = Interlayer(
+                materials={InterlayerMaterial(name="Silver", density=10.49, specific_cost=900.0): 25,
+                           ConductiveAdditive(name="Carbon black", density=2.0, specific_cost=5.0): 75},
+                thickness=10,
+                porosity=40,
+            )
+        anode = Anode(
+            current_collector=PunchedCurrentCollector(
+                material=CurrentCollectorMaterial.from_database("Copper"),
+                width=52, height=62, tab_height=10, tab_width=15, tab_position=38, thickness=8,
+            ),
+            interlayer=seed,
+        )
+        separator = SolidElectrolyteSeparator(
+            solid_electrolytes={lpscl: 100}, thickness=30, deposition=deposition, width=50, length=60
+        )
+        return MonoLayer(cathode=cathode, anode=anode, separator=separator)
+
+    def test_coated_stack_has_no_outer_separators(self):
+        coated = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=False), n_layers=5)
+        freestanding = PunchedStack(layup=self._parts("freestanding", interlayer=False), n_layers=5)
+        self.assertEqual(len(coated._separators), 2 * 5)
+        self.assertEqual(len(freestanding._separators), 2 * 5 + 2)
+        self.assertIsInstance(coated._stack[0], Anode)
+        self.assertIsInstance(coated._stack[-1], Anode)
+        self.assertAlmostEqual(freestanding.thickness - coated.thickness, 2 * 30e-3, places=9)
+
+    def test_interlayer_thickens_the_stack(self):
+        bare = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=False), n_layers=5)
+        seeded = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=True), n_layers=5)
+        # six anodes, an interlayer on both faces of each
+        self.assertAlmostEqual(seeded.thickness - bare.thickness, 6 * 2 * 10e-3, places=9)
+        self.assertGreater(seeded.mass, bare.mass)
+
+    def test_interlayer_edit_reaches_the_stack(self):
+        stack = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=True), n_layers=5)
+        before = stack.thickness
+        interlayer = stack.layup.anode.interlayer
+        interlayer.thickness = 5
+        interlayer.propagate_changes()
+        self.assertAlmostEqual(before - stack.thickness, 6 * 2 * 5e-3, places=9)
 
 
 if __name__ == "__main__":

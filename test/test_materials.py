@@ -12,6 +12,7 @@ from steer_opencell_design.Materials.Binders import Binder
 from steer_opencell_design.Materials.ConductiveAdditives import ConductiveAdditive
 from steer_opencell_design.Materials.Electrolytes import Electrolyte
 from steer_opencell_design.Materials.Electrolytes import SolidElectrolyte
+from steer_opencell_design.Materials.Other import InterlayerMaterial
 
 
 class TestLFPSingleCurve(unittest.TestCase):
@@ -1387,6 +1388,17 @@ class TestSolidElectrolyte(unittest.TestCase):
         import steer_opencell_design as ocd
 
         self.assertIs(ocd.SolidElectrolyte, SolidElectrolyte)
+
+
+class TestInterlayerMaterial(unittest.TestCase):
+    def test_instantiation(self):
+        silver = InterlayerMaterial(name="Silver", density=10.49, specific_cost=900.0)
+        self.assertEqual(silver.name, "Silver")
+        self.assertAlmostEqual(silver.density, 10.49, places=10)
+        self.assertEqual(silver._table_name, "interlayer_materials")
+        silver.mass = 10.49
+        self.assertAlmostEqual(silver.volume, 1.0, places=10)
+        self.assertEqual(InterlayerMaterial.deserialize(silver.serialize()), silver)
 
 
 if __name__ == "__main__":

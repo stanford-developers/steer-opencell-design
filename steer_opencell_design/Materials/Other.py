@@ -104,9 +104,58 @@ class InsulationMaterial(_VolumedMaterialMixin, _Material):
             Initial mass in g.
         """
         super().__init__(
-            name=name, 
-            density=density, 
-            specific_cost=specific_cost, 
+            name=name,
+            density=density,
+            specific_cost=specific_cost,
+            color=color,
+            volume=volume,
+            mass=mass,
+            **kwargs,
+        )
+
+
+class InterlayerMaterial(_VolumedMaterialMixin, _Material):
+    """
+    Material of an anode interlayer, such as the silver of an Ag-C nucleation layer.
+
+    An interlayer is inert in the model: it adds mass, cost and thickness only.
+    """
+
+    _table_name = "interlayer_materials"
+
+    def __init__(
+            self,
+            name: str,
+            density: float,
+            specific_cost: float,
+            color: str = "#C0C0C0",
+            *,
+            volume=None,
+            mass=None,
+            **kwargs,
+        ):
+        """
+        Initialize an interlayer material.
+
+        Parameters
+        ----------
+        name : str
+            Name of the interlayer material (e.g., "Silver").
+        density : float
+            Density of the material in g/cm³.
+        specific_cost : float
+            Specific cost of the material in $/kg.
+        color : str, optional
+            Hex color string for visualization (default: "#C0C0C0").
+        volume : float or None, optional
+            Initial volume in cm³.
+        mass : float or None, optional
+            Initial mass in g.
+        """
+        super().__init__(
+            name=name,
+            density=density,
+            specific_cost=specific_cost,
             color=color,
             volume=volume,
             mass=mass,

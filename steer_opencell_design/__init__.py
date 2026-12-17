@@ -79,7 +79,7 @@ from .Materials.ActiveMaterials import CathodeMaterial, AnodeMaterial
 from .Materials.Binders import Binder
 from .Materials.ConductiveAdditives import ConductiveAdditive
 from .Materials.Electrolytes import Electrolyte, SolidElectrolyte
-from .Materials.Other import TapeMaterial, SeparatorMaterial, CurrentCollectorMaterial, PrismaticContainerMaterial, LaminateMaterial, InsulationMaterial, FlexFrameMaterial
+from .Materials.Other import TapeMaterial, SeparatorMaterial, CurrentCollectorMaterial, PrismaticContainerMaterial, LaminateMaterial, InsulationMaterial, FlexFrameMaterial, InterlayerMaterial
 
 # import formulations
 from .Materials.Formulations import AnodeFormulation, CathodeFormulation
@@ -92,7 +92,8 @@ from .Components.CurrentCollectors.Tabless import TablessCurrentCollector
 
 # import electrodes
 from .Components.Electrodes import Cathode, Anode
-from .Components.Separators import Separator
+from .Components.Interlayers import Interlayer
+from .Components.Separators import Separator, SolidElectrolyteSeparator
 
 # import layups
 from .Constructions.Layups.Base import NPRatioControlMode
