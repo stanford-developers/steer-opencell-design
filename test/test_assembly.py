@@ -3444,6 +3444,9 @@ class TestSolidElectrolyteAssemblies(unittest.TestCase):
         self.assertIsInstance(coated._stack[0], Anode)
         self.assertIsInstance(coated._stack[-1], Anode)
         self.assertAlmostEqual(freestanding.thickness - coated.thickness, 2 * 30e-3, places=9)
+        # coated on the anode, every anode face is coated, the outer ones too
+        onto_anode = PunchedStack(layup=self._parts("coated_on_anode", interlayer=False), n_layers=5)
+        self.assertEqual(len(onto_anode._separators), 2 * 5 + 2)
 
     def test_interlayer_thickens_the_stack(self):
         bare = PunchedStack(layup=self._parts("coated_on_cathode", interlayer=False), n_layers=5)

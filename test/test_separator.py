@@ -731,6 +731,8 @@ class TestSolidElectrolyteSeparator(unittest.TestCase):
         self.assertEqual(self.separator.deposition, "freestanding")
         self.separator.deposition = "coated_on_cathode"
         self.assertEqual(self.separator.deposition, "coated_on_cathode")
+        self.separator.deposition = "coated_on_anode"
+        self.assertEqual(self.separator.deposition, "coated_on_anode")
         with self.assertRaises(ValueError):
             self.separator.deposition = "sputtered"
         plain = Separator(material=SeparatorMaterial.from_database(name="Nafion"), thickness=25)

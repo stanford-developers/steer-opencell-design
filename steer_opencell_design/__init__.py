@@ -71,14 +71,15 @@ cost and thickness and is the anode's coating geometrically.
 **Solid-state convention:** a composite electrode carries its solid electrolyte
 in its formulation (``solid_electrolytes={...}``, as mass or, with
 ``basis="volume"``, volume percentages); the separator is a
-``SolidElectrolyteSeparator`` (``deposition="freestanding"`` or
-``"coated_on_cathode"``); and a cell without liquid takes ``electrolyte=None``.
+``SolidElectrolyteSeparator`` (``deposition="freestanding"``, ``"coated_on_cathode"``
+or ``"coated_on_anode"``; a coated one takes its electrode's footprint); and a cell
+without liquid takes ``electrolyte=None``.
 ``cell.ionic_pathway`` says what conducts ions through each layer, and an
 ``IonicPathwayWarning`` names any layer with nothing to (a warning, not an
 error, so a design can pass through such a state while it is edited).
 """
 
-__version__ = "1.7.1"
+__version__ = "1.8.0"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.
