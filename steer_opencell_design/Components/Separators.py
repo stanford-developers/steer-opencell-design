@@ -547,14 +547,19 @@ class SolidElectrolyteSeparator(Separator):
 
     * ``"freestanding"`` (default): a sheet, sized like any separator, against
       the anode.
-    * ``"coated_on_cathode"``: coated onto the cathode, so it is sized against
-      the cathode and need not cover the anode, and a punched stack has no
-      separator outside its outermost anodes.
+    * ``"coated_on_cathode"``: coated onto the cathode, so it need not cover the
+      anode, and a punched stack has no separator outside its outermost anodes.
+    * ``"coated_on_anode"``: coated onto the anode (onto its collector when the
+      anode is anode-free).
+
+    A coated layer takes its electrode's footprint, the size and place of that
+    electrode's foil, so it overhangs it nowhere: its width, length and overhangs
+    follow the electrode.
 
     A Z-fold cannot take one: it folds a continuous separator web.
     """
 
-    _DEPOSITIONS = ("freestanding", "coated_on_cathode")
+    _DEPOSITIONS = ("freestanding", "coated_on_cathode", "coated_on_anode")
 
     def __init__(
         self,
@@ -580,7 +585,7 @@ class SolidElectrolyteSeparator(Separator):
         porosity : float, optional
             Porosity of the layer in % (default 0, fully dense).
         deposition : str, optional
-            ``"freestanding"`` (default) or ``"coated_on_cathode"``.
+            ``"freestanding"`` (default), ``"coated_on_cathode"`` or ``"coated_on_anode"``.
         width, length : float, optional
             Dimensions of the separator in mm.
         name : str, optional
@@ -696,7 +701,7 @@ class SolidElectrolyteSeparator(Separator):
 
     @property
     def deposition(self) -> str:
-        """``"freestanding"`` (a sheet) or ``"coated_on_cathode"`` (coated onto the cathode)."""
+        """``"freestanding"`` (a sheet), ``"coated_on_cathode"`` or ``"coated_on_anode"``."""
         return self._deposition
 
     @deposition.setter

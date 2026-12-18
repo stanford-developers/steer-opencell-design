@@ -141,6 +141,24 @@ class _Layup(
         pass
 
     def _calculate_coordinates(self):
+        # a separator coated onto an electrode takes that electrode's footprint (its
+        # foil's size and place), so it overhangs it nowhere; the layup's size follows
+        coated = {"coated_on_cathode": self._cathode, "coated_on_anode": self._anode}
+        fitted = False
+        separators = (getattr(self, "_canonical_separator", None), self._bottom_separator, self._top_separator)
+        for separator in separators:
+            electrode = coated.get(getattr(separator, "deposition", None))
+            if electrode is None:
+                continue
+            foil = electrode._current_collector
+            size = (foil._x_foil_length, foil._y_foil_length)  # rotated: width along x
+            separator._width, separator._length = size if separator._rotated_xy else size[::-1]
+            separator._datum = (foil._datum[0], foil._datum[1], separator._datum[2])
+            separator._calculate_bulk_properties()
+            separator._calculate_coordinates()
+            fitted = True
+        if fitted:
+            self._calculate_bulk_properties()
         self._set_z_positions()
         super()._calculate_coordinates()
 

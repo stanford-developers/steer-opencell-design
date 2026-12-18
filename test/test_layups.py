@@ -2499,6 +2499,36 @@ class TestSolidElectrolyteSeparatorLayups(unittest.TestCase):
         self.assertAlmostEqual(layup.separator.width_range[0], 50, places=10)
         self.assertTrue(layup._separator_coated_on_cathode)
 
+    def test_a_coated_separator_takes_its_electrodes_footprint(self):
+        """Coated, it is its electrode's foil in size and place: no overhang (1.8.0)."""
+        cathode, anode, separator = _ssb_monolayer_parts("freestanding")
+        separator.width, separator.length = 56, 66
+        layup = MonoLayer(cathode=cathode, anode=anode, separator=separator)
+        self.assertAlmostEqual(layup.separator_overhang_left, 3, places=9)
+
+        separator = layup.separator
+        separator.deposition = "coated_on_cathode"
+        separator.propagate_changes()
+        self.assertAlmostEqual(layup.separator.width, 50, places=9)
+        self.assertAlmostEqual(layup.separator.length, 60, places=9)
+        for direction, overhang in layup.separator_overhangs.items():
+            self.assertAlmostEqual(overhang, 0, places=9, msg=direction)
+        self.assertAlmostEqual(layup.height, 62, places=9)  # the anode's, now the largest
+
+        separator = layup.separator
+        separator.deposition = "coated_on_anode"
+        separator.propagate_changes()
+        self.assertAlmostEqual(layup.separator.width, 52, places=9)
+        for direction, overhang in layup.separator_overhangs.items():
+            self.assertAlmostEqual(overhang, layup.anode_overhangs[direction], places=9, msg=direction)
+
+        # it follows the anode's edits, and an overhang set on it does not stay
+        layup.separator_overhang_left = 5
+        layup.width = 62
+        self.assertAlmostEqual(layup.separator.width, layup.anode.current_collector.x_foil_length, places=9)
+        for direction, overhang in layup.separator_overhangs.items():
+            self.assertAlmostEqual(overhang, layup.anode_overhangs[direction], places=9, msg=direction)
+
     def test_z_fold_refuses_a_solid_electrolyte_separator(self):
         cathode, anode, separator = _ssb_monolayer_parts("freestanding")
         with self.assertRaisesRegex(TypeError, "cannot be folded"):
@@ -2562,6 +2592,21 @@ class TestSolidElectrolyteSeparatorLayups(unittest.TestCase):
         mixed.anode = mixed.anode
         self.assertGreaterEqual(mixed.top_separator.length, 1100)
         self.assertAlmostEqual(mixed.bottom_separator.length, 1000, places=10)
+
+        # a coated separator takes its electrode's footprint: the coated width, no ends
+        self.assertAlmostEqual(coated.top_separator.width, 55, places=9)
+        for side in ("top", "bottom"):
+            for direction in ("left", "right", "top", "bottom"):
+                self.assertAlmostEqual(getattr(coated, f"{side}_separator_overhang_{direction}"), 0, places=9)
+        onto_anode = Laminate(
+            cathode=deepcopy(cathode), anode=deepcopy(anode),
+            top_separator=separator("coated_on_anode"), bottom_separator=separator("freestanding"),
+        )
+        self.assertAlmostEqual(onto_anode.top_separator.length, 1100, places=9)
+        self.assertAlmostEqual(onto_anode.top_separator.width, 59, places=9)
+        self.assertAlmostEqual(
+            onto_anode.top_separator_overhang_left, onto_anode.anode_overhang_left, places=9
+        )
 
 
 if __name__ == "__main__":
