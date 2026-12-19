@@ -230,6 +230,14 @@ class TestPunchedCurrentCollector(unittest.TestCase):
         cc.width = 320
         self.assertAlmostEqual(cc.tab_position, 40, places=9)
 
+    def test_the_coated_tab_can_cover_the_whole_tab(self):
+        # a 4.5 mm tab (the TESLA 4680's anode) reads back as 4.500000000000001 mm:
+        # the top of the hard range must still be accepted
+        cc = self.current_collector
+        cc.tab_height = 4.5
+        cc.coated_tab_height = cc.coated_tab_height_hard_range[1]
+        self.assertAlmostEqual(cc.coated_tab_height, 4.5, places=12)
+
     def test_a_wider_tab_stays_on_the_foil(self):
         cc = self.current_collector
         cc.tab_width = 60  # centred at 20, it would hang 10 mm off the left edge
