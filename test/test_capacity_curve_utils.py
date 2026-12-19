@@ -226,6 +226,8 @@ class TestCalculateSpecificCapacityCurve(unittest.TestCase):
         branch = result[result[:, 2] == -1]
         np.testing.assert_allclose(branch[0, :2], [irreversible, 4.2])
         self.assertAlmostEqual(branch[:, 1].min(), 3.0)
+        # the drop from the cutoff reads one way, whatever sorts the branch by capacity
+        self.assertTrue(np.all(np.diff(branch[:, 0]) < 0))
 
     def test_out_of_range_raises_with_descriptive_message(self):
         with self.assertRaises(ValueError) as ctx:

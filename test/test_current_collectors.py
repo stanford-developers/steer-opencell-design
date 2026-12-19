@@ -237,6 +237,12 @@ class TestPunchedCurrentCollector(unittest.TestCase):
         cc.tab_height = 4.5
         cc.coated_tab_height = cc.coated_tab_height_hard_range[1]
         self.assertAlmostEqual(cc.coated_tab_height, 4.5, places=12)
+        # and it covers no more than the tab, or a clipped tab's free length goes negative
+        self.assertLessEqual(cc._coated_tab_height, cc._tab_height)
+        # a tab that reads back an ulp low still takes its own height
+        cc.tab_height = 1.956
+        cc.coated_tab_height = 1.956
+        self.assertLessEqual(cc._coated_tab_height, cc._tab_height)
 
     def test_a_wider_tab_stays_on_the_foil(self):
         cc = self.current_collector

@@ -140,7 +140,9 @@ class CapacityCurveMixin:
             end = charge[:, 0].max()
             voltage = np.interp(end, discharge[::-1, 0], discharge[::-1, 1])
             kept = discharge[discharge[:, 0] < end]
-            discharge = np.vstack([[end, voltage_cutoff, -1], [end, voltage, -1], kept])
+            # the drop's foot an ulp before the end, so any sort reads the drop one way
+            foot = [np.nextafter(end, -np.inf), voltage, -1]
+            discharge = np.vstack([[end, voltage_cutoff, -1], foot, kept])
             curve = np.vstack([charge, discharge])
         return curve
     
