@@ -1305,8 +1305,11 @@ class _TabbedCurrentCollector(_CurrentCollector):
         self.validate_positive_float(coated_tab_height, "coated_tab_height")
         self._coated_tab_height = float(coated_tab_height) * MM_TO_M
 
-        if self._coated_tab_height > self._tab_height:
+        # the hard range's top, the tab height read back in mm, can come back an ulp above
+        # the tab (4.5 mm does): take that as the whole tab
+        if self._coated_tab_height > self._tab_height * (1 + 1e-12):
             raise ValueError("Covered tab height on the top side cannot be greater than the tab height.")
+        self._coated_tab_height = min(self._coated_tab_height, self._tab_height)
 
 
 class _TapeCurrentCollector(_CurrentCollector):

@@ -127,9 +127,25 @@ class CapacityCurveMixin:
         """Truncate curves at a cutoff voltage and align charge/discharge axes."""
         from steer_opencell_design.Materials.ActiveMaterials import CathodeMaterial
         truncate_below_cutoff = (material_type == CathodeMaterial)
-        return truncate_and_shift_segments(
+        curve = truncate_and_shift_segments(
             specific_capacity_curves, voltage_cutoff, truncate_below_cutoff
         )
+        # Aligned by voltage, the discharge of a curve with hysteresis can end before
+        # its charge began, giving back more than the charge put in. End it where the
+        # charge began instead, and start it where the charge ended.
+        charge, discharge = curve[curve[:, 2] == 1], curve[curve[:, 2] == -1]
+        overshoot = charge[:, 0].min() - discharge[:, 0].min()
+        if overshoot > 0:
+            discharge[:, 0] += overshoot
+            end = charge[:, 0].max()
+            voltage = np.interp(end, discharge[::-1, 0], discharge[::-1, 1])
+            # the drop's foot just before the end (relatively, so the gap survives the
+            # electrode's scaling): any sort by capacity reads the drop one way
+            foot = end * (1 - 1e-12)
+            kept = discharge[discharge[:, 0] < foot]
+            discharge = np.vstack([[end, voltage_cutoff, -1], [foot, voltage, -1], kept])
+            curve = np.vstack([charge, discharge])
+        return curve
     
     @staticmethod
     def _calculate_specific_capacity_curve(
