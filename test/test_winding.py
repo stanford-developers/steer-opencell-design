@@ -304,7 +304,8 @@ class TestWoundRolls(unittest.TestCase):
     def test_symmetric_coatings_keep_their_interfacial_area(self):
         """With identical a and b side coatings, pairing the sides the wrong way
         round (before 1.2.1) cost nothing: the reference cells barely move."""
-        self.assertAlmostEqual(self.round.interfacial_area / 4443.1, 1.0, delta=5e-4)
+        # the TESLA 4680 as steer-opencell-data 0.1.12 re-measured it from its paper
+        self.assertAlmostEqual(self.round.interfacial_area / 4541.1, 1.0, delta=5e-4)
         self.assertAlmostEqual(self.flat.interfacial_area / 7651.6, 1.0, delta=5e-4)
 
     def test_a_tape_driven_roll_winds_its_tape(self):
