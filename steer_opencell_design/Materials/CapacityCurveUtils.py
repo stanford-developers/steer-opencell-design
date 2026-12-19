@@ -139,10 +139,11 @@ class CapacityCurveMixin:
             discharge[:, 0] += overshoot
             end = charge[:, 0].max()
             voltage = np.interp(end, discharge[::-1, 0], discharge[::-1, 1])
-            kept = discharge[discharge[:, 0] < end]
-            # the drop's foot an ulp before the end, so any sort reads the drop one way
-            foot = [np.nextafter(end, -np.inf), voltage, -1]
-            discharge = np.vstack([[end, voltage_cutoff, -1], foot, kept])
+            # the drop's foot just before the end (relatively, so the gap survives the
+            # electrode's scaling): any sort by capacity reads the drop one way
+            foot = end * (1 - 1e-12)
+            kept = discharge[discharge[:, 0] < foot]
+            discharge = np.vstack([[end, voltage_cutoff, -1], [foot, voltage, -1], kept])
             curve = np.vstack([charge, discharge])
         return curve
     
