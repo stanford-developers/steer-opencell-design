@@ -199,6 +199,34 @@ class TestCalculateSpecificCapacityCurve(unittest.TestCase):
         )
         np.testing.assert_array_equal(result, expected)
 
+    def test_truncated_discharge_gives_back_no_more_than_the_charge(self):
+        # Hysteresis (discharge about 0.1 V below the charge) and 0.5 % first-cycle
+        # loss: aligned by voltage, the discharge below a 4.2 V cutoff would end
+        # 18 mAh/g before its charge began.
+        n = 21
+        charge = np.column_stack(
+            [np.linspace(0, 200, n), np.linspace(3.5, 4.35, n), np.ones(n)]
+        )
+        discharge = np.column_stack(
+            [np.linspace(0, 199, n), np.linspace(4.31, 3.0, n), -np.ones(n)]
+        )
+        curve = CapacityCurveMixin.process_specific_capacity_curves(
+            np.vstack([charge, discharge])
+        )
+        result = CapacityCurveMixin._calculate_specific_capacity_curve(
+            [curve],
+            voltage_cutoff=4.2,
+            voltage_operation_window=(3.95, 4.35, 4.35),
+            material_type=CathodeMaterial,
+        )
+        irreversible, reversible = (
+            CapacityCurveMixin._calculate_capacity_curve_properties(result)
+        )
+        self.assertAlmostEqual(reversible, irreversible)
+        branch = result[result[:, 2] == -1]
+        np.testing.assert_allclose(branch[0, :2], [irreversible, 4.2])
+        self.assertAlmostEqual(branch[:, 1].min(), 3.0)
+
     def test_out_of_range_raises_with_descriptive_message(self):
         with self.assertRaises(ValueError) as ctx:
             CapacityCurveMixin._calculate_specific_capacity_curve(

@@ -2941,7 +2941,9 @@ class TestFlatJellyRollPrismatic(unittest.TestCase):
         # spiral integrator's ~0.01% drift relative to the legacy adaptive-RK
         # baseline that originally pinned these values.
         self.assertAlmostEqual(self.cell.irreversible_capacity, 72.65, places=1)
-        self.assertAlmostEqual(self.cell.reversible_capacity, 58.82, places=1)
+        # 58.82 before 1.8.1, when NFPP's truncated discharge gave back more than
+        # its charge put in
+        self.assertAlmostEqual(self.cell.reversible_capacity, 58.08, places=1)
         self.assertAlmostEqual(self.cell.minimum_operating_voltage, 2.0, places=5)
         self.assertAlmostEqual(self.cell.maximum_operating_voltage, 3.96, places=5)
 
