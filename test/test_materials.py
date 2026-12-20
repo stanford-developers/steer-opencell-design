@@ -187,6 +187,21 @@ class TestLFPSingleCurve(unittest.TestCase):
         condition = self.material == deserialized
         self.assertTrue(condition)
 
+    def test_first_coulombic_efficiency_serialization(self):
+        """A set first Coulombic efficiency survives a round trip; a material saved
+        without one, as every older blob is, recomputes as before."""
+        self.material.first_coulombic_efficiency = 85
+        restored = CathodeMaterial.deserialize(self.material.serialize())
+        self.assertTrue(restored == self.material)
+        restored.voltage_cutoff = 4.0  # recomputes with the target
+        irr = restored.irreversible_specific_capacity
+        self.assertAlmostEqual(restored.reversible_specific_capacity / irr, 0.85)
+
+        restored = CathodeMaterial.deserialize(self.material2.serialize())
+        self.assertNotIn("_first_coulombic_efficiency", vars(restored))
+        restored.voltage_cutoff = 4.0  # recomputes without one
+        self.assertTrue(restored == self.material2)
+
     def test_equality(self):
         self.assertTrue(self.material == self.material)
         self.assertTrue(self.material != self.material2)
@@ -883,6 +898,37 @@ class TestNMMMultiCurve(unittest.TestCase):
 
         # figure.show()
 
+    def test_first_coulombic_efficiency(self):
+        """A set first Coulombic efficiency holds at every cutoff and keeps the
+        reversible capacity; None brings back the measured curves."""
+        material = self.material
+        cutoffs = (3.9, material.voltage_cutoff, 4.2)  # truncated, a curve, between
+        measured = {}
+        for cutoff in cutoffs:
+            material.voltage_cutoff = cutoff
+            measured[cutoff] = (
+                material.reversible_specific_capacity,
+                material.specific_capacity_curve,
+            )
+            self.assertGreater(material.first_coulombic_efficiency, 95)
+
+        material.first_coulombic_efficiency = 90
+        for cutoff in cutoffs:
+            material.voltage_cutoff = cutoff
+            self.assertAlmostEqual(material.first_coulombic_efficiency, 90)
+            reversible = material.reversible_specific_capacity
+            self.assertAlmostEqual(reversible, measured[cutoff][0])
+
+        material.first_coulombic_efficiency = None
+        for cutoff in cutoffs:
+            material.voltage_cutoff = cutoff
+            curve = material.specific_capacity_curve
+            pd.testing.assert_frame_equal(curve, measured[cutoff][1])
+
+        for bad in (0, 100.5):
+            with self.assertRaises(ValueError):
+                material.first_coulombic_efficiency = bad
+
 
 class TestHardCarbon(unittest.TestCase):
 
@@ -1161,6 +1207,30 @@ class TestHardCarbon(unittest.TestCase):
         )
 
         # figure.show()
+
+    def test_first_coulombic_efficiency_with_scalings(self):
+        """A set first Coulombic efficiency reads back under a reversible scaling,
+        writing the read value back changes nothing, and capacity edits keep it."""
+        material = self.material
+        bounds = material.first_coulombic_efficiency_range
+        bounds += material.first_coulombic_efficiency_hard_range
+        for scaling in (10, -10):
+            material.reversible_specific_capacity_scaling_percentage = scaling
+            material.first_coulombic_efficiency = 85
+            self.assertAlmostEqual(material.first_coulombic_efficiency, 85)
+            curve = material.specific_capacity_curve
+            material.first_coulombic_efficiency = material.first_coulombic_efficiency
+            pd.testing.assert_frame_equal(material.specific_capacity_curve, curve)
+            for bound in bounds:
+                material.first_coulombic_efficiency = bound
+                self.assertAlmostEqual(material.first_coulombic_efficiency, bound)
+
+        material.first_coulombic_efficiency = np.int64(85)
+        material.irreversible_specific_capacity = 400
+        self.assertAlmostEqual(material.irreversible_specific_capacity, 400)
+        material.reversible_specific_capacity = 300
+        self.assertAlmostEqual(material.reversible_specific_capacity, 300)
+        self.assertAlmostEqual(material.first_coulombic_efficiency, 85)
 
 
 class TestBinder(unittest.TestCase):

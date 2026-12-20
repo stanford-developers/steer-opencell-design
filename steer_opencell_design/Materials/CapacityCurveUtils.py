@@ -92,6 +92,26 @@ class CapacityCurveMixin:
         return scale_curve(curve, scaling)
     
     @staticmethod
+    def _apply_first_coulombic_efficiency(curve: np.ndarray, fce: float) -> np.ndarray:
+        """Scale the first charge so reversible over irreversible capacity is ``fce``.
+
+        The charge is scaled to end at reversible / ``fce`` (a fraction) and the
+        discharge moves with its end, keeping its shape and span (the reversible
+        capacity), so the branches still meet. Where truncation leaves a charge that
+        peaks before its last row (a few anode curves cut within their extrapolation
+        band), the discharge starts past the charge's end, by up to about 2 % of the
+        irreversible capacity. On a charge that starts above 0, a target near 100 %
+        can end the discharge before the charge's first point.
+        """
+        result = curve.copy()
+        irr, rev = CapacityCurveMixin._calculate_capacity_curve_properties(result)
+        if irr > 0 and rev > 0:
+            target = rev / fce
+            result[result[:, 2] == 1, 0] *= target / irr
+            result[result[:, 2] == -1, 0] += target - irr
+        return result
+
+    @staticmethod
     def _interpolate_curve_on_maximum_voltage(
         input_value: float,
         below_curve: np.ndarray,

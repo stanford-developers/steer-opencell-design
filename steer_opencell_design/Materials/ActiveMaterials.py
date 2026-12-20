@@ -343,6 +343,14 @@ class _ActiveMaterial(
         if self._reversible_specific_capacity_scaling != 1.0:
             self._specific_capacity_curve = self._apply_reversible_specific_capacity_scaling(self._specific_capacity_curve, self._reversible_specific_capacity_scaling)
 
+        # apply the first Coulombic efficiency last, so it reads back as set (only
+        # its setter makes the attribute)
+        fce = getattr(self, "_first_coulombic_efficiency", None)
+        if fce is not None:
+            self._specific_capacity_curve = self._apply_first_coulombic_efficiency(
+                self._specific_capacity_curve, fce
+            )
+
         # calculate capacity properties
         self._irreversible_specific_capacity, self._reversible_specific_capacity = self._calculate_capacity_curve_properties(
             self._specific_capacity_curve
@@ -680,6 +688,21 @@ class _ActiveMaterial(
         return -100.0, 100.0
 
     @property
+    def first_coulombic_efficiency(self) -> Optional[float]:
+        """Get the first Coulombic efficiency in %: the working curve's reversible
+        over irreversible specific capacity, or None when there is no first charge."""
+        irr = self._irreversible_specific_capacity
+        return self._reversible_specific_capacity / irr * 100 if irr > 0 else None
+
+    @property
+    def first_coulombic_efficiency_range(self) -> Tuple:
+        return 70.0, 100.0
+
+    @property
+    def first_coulombic_efficiency_hard_range(self) -> Tuple:
+        return 1.0, 100.0
+
+    @property
     def irreversible_specific_capacity(self) -> float:
         """Get the irreversible specific capacity in mAh/g."""
         return self._irreversible_specific_capacity * (S_TO_H * A_TO_mA / KG_TO_G)
@@ -845,6 +868,27 @@ class _ActiveMaterial(
         
         # apply the scaling factor
         self._irreversible_specific_capacity_scaling = scaling
+
+    @first_coulombic_efficiency.setter
+    @calculate_all_properties
+    def first_coulombic_efficiency(self, percent: Optional[float]) -> None:
+        """
+        Set the first Coulombic efficiency in %, or None to keep the measured curve's.
+
+        After the capacity scalings, the first charge is scaled so that the reversible
+        over the irreversible capacity is this value at any voltage cutoff, keeping the
+        reversible capacity and the discharge's shape: it reads back as set, and a
+        reversible capacity edit moves the irreversible capacity instead.
+        """
+        if percent is None:
+            self._first_coulombic_efficiency = None
+            return
+
+        name = "First Coulombic efficiency"
+        self.validate_positive_float(percent, name, strictly=True)
+        percent = float(percent)  # so a numpy int passes validate_percentage too
+        self.validate_percentage(percent, name)
+        self._first_coulombic_efficiency = percent / 100.0
 
     @specific_capacity_curves.setter
     @calculate_all_properties
