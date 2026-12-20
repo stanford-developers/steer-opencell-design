@@ -150,6 +150,46 @@ class TestCalculateCapacityCurveProperties(unittest.TestCase):
         self.assertAlmostEqual(reversible, expected, places=10)
 
 
+class TestApplyFirstCycleEfficiency(unittest.TestCase):
+    def setUp(self):
+        # processed layout, 90 %: the charge to 200, the discharge back to 20
+        self.curve = np.array(
+            [
+                [0.0, 3.5, 1.0],
+                [100.0, 3.8, 1.0],
+                [200.0, 4.3, 1.0],
+                [200.0, 4.3, -1.0],
+                [120.0, 3.7, -1.0],
+                [20.0, 3.0, -1.0],
+            ]
+        )
+
+    def test_first_charge_is_scaled_to_the_target(self):
+        original = self.curve.copy()
+        for fce in (0.8, 0.95, 1.0):
+            result = CapacityCurveMixin._apply_first_cycle_efficiency(self.curve, fce)
+            irr, rev = CapacityCurveMixin._calculate_capacity_curve_properties(result)
+            self.assertAlmostEqual(rev, 180.0)  # the reversible capacity is kept
+            self.assertAlmostEqual(rev / irr, fce)
+            charge, discharge = result[result[:, 2] == 1], result[result[:, 2] == -1]
+            self.assertTrue(np.all(np.diff(charge[:, 0]) > 0))
+            self.assertTrue(np.all(np.diff(discharge[:, 0]) < 0))
+            np.testing.assert_allclose(discharge[0, :2], charge[-1, :2])  # they meet
+            # the discharge keeps its shape: the same voltages, moved as one
+            np.testing.assert_array_equal(result[:, 1:], original[:, 1:])
+            np.testing.assert_allclose(
+                np.diff(discharge[:, 0]), np.diff(original[3:, 0])
+            )
+        np.testing.assert_array_equal(self.curve, original)  # works on a copy
+
+    def test_a_curve_without_a_first_charge_is_returned_unchanged(self):
+        flat = self.curve.copy()
+        flat[:, 0] = 0.0
+        np.testing.assert_array_equal(
+            CapacityCurveMixin._apply_first_cycle_efficiency(flat, 0.8), flat
+        )
+
+
 class TestCalculateSpecificCapacityCurve(unittest.TestCase):
     """Cover all three dispatch branches of ``_calculate_specific_capacity_curve``."""
 

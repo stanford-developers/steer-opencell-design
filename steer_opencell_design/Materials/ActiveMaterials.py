@@ -335,6 +335,13 @@ class _ActiveMaterial(
             type(self),
         )
 
+        # apply the first-cycle efficiency, if one was set (only its setter makes it)
+        fce = getattr(self, "_first_cycle_efficiency", None)
+        if fce is not None:
+            self._specific_capacity_curve = self._apply_first_cycle_efficiency(
+                self._specific_capacity_curve, fce
+            )
+
         # apply irreversible scaling
         if self._irreversible_specific_capacity_scaling != 1.0:
             self._specific_capacity_curve = self._apply_irreversible_specific_capacity_scaling(self._specific_capacity_curve, self._irreversible_specific_capacity_scaling)
@@ -680,6 +687,21 @@ class _ActiveMaterial(
         return -100.0, 100.0
 
     @property
+    def first_cycle_efficiency(self) -> Optional[float]:
+        """Get the first-cycle efficiency in %: the working curve's reversible over
+        irreversible specific capacity, or None when there is no first charge."""
+        irr = self._irreversible_specific_capacity
+        return self._reversible_specific_capacity / irr * 100 if irr > 0 else None
+
+    @property
+    def first_cycle_efficiency_range(self) -> Tuple:
+        return 70.0, 100.0
+
+    @property
+    def first_cycle_efficiency_hard_range(self) -> Tuple:
+        return 1.0, 100.0
+
+    @property
     def irreversible_specific_capacity(self) -> float:
         """Get the irreversible specific capacity in mAh/g."""
         return self._irreversible_specific_capacity * (S_TO_H * A_TO_mA / KG_TO_G)
@@ -845,6 +867,24 @@ class _ActiveMaterial(
         
         # apply the scaling factor
         self._irreversible_specific_capacity_scaling = scaling
+
+    @first_cycle_efficiency.setter
+    @calculate_all_properties
+    def first_cycle_efficiency(self, percent: Optional[float]) -> None:
+        """
+        Set the first-cycle efficiency in %, or None to keep the measured curve's.
+
+        The first charge is scaled so that the reversible over the irreversible
+        capacity is this value at any voltage cutoff, keeping the reversible capacity
+        and the discharge's shape. The capacity scalings apply after it.
+        """
+        if percent is None:
+            self._first_cycle_efficiency = None
+            return
+
+        self.validate_positive_float(percent, "First-cycle efficiency", strictly=True)
+        self.validate_percentage(percent, "First-cycle efficiency")
+        self._first_cycle_efficiency = percent / 100.0
 
     @specific_capacity_curves.setter
     @calculate_all_properties
