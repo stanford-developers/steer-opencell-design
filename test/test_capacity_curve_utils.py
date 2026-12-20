@@ -150,7 +150,7 @@ class TestCalculateCapacityCurveProperties(unittest.TestCase):
         self.assertAlmostEqual(reversible, expected, places=10)
 
 
-class TestApplyFirstCycleEfficiency(unittest.TestCase):
+class TestApplyFirstCoulombicEfficiency(unittest.TestCase):
     def setUp(self):
         # processed layout, 90 %: the charge to 200, the discharge back to 20
         self.curve = np.array(
@@ -166,8 +166,9 @@ class TestApplyFirstCycleEfficiency(unittest.TestCase):
 
     def test_first_charge_is_scaled_to_the_target(self):
         original = self.curve.copy()
+        apply = CapacityCurveMixin._apply_first_coulombic_efficiency
         for fce in (0.8, 0.95, 1.0):
-            result = CapacityCurveMixin._apply_first_cycle_efficiency(self.curve, fce)
+            result = apply(self.curve, fce)
             irr, rev = CapacityCurveMixin._calculate_capacity_curve_properties(result)
             self.assertAlmostEqual(rev, 180.0)  # the reversible capacity is kept
             self.assertAlmostEqual(rev / irr, fce)
@@ -186,7 +187,7 @@ class TestApplyFirstCycleEfficiency(unittest.TestCase):
         flat = self.curve.copy()
         flat[:, 0] = 0.0
         np.testing.assert_array_equal(
-            CapacityCurveMixin._apply_first_cycle_efficiency(flat, 0.8), flat
+            CapacityCurveMixin._apply_first_coulombic_efficiency(flat, 0.8), flat
         )
 
 

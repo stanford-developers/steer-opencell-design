@@ -3870,17 +3870,17 @@ class TestFromLoadedCell(unittest.TestCase):
         cell._irreversible_capacity = 0.0  # no first charge
         self.assertIsNone(cell.first_coulombic_efficiency)
 
-    def test_anode_first_cycle_efficiency(self):
-        """A lower anode first-cycle efficiency lengthens the anode's first charge: at
-        fixed loadings the N/P ratio (of first-charge capacities) rises and the
-        cell's first coulombic efficiency falls."""
+    def test_anode_first_coulombic_efficiency(self):
+        """A lower anode first Coulombic efficiency lengthens the anode's first charge:
+        at fixed loadings the N/P ratio (of first-charge capacities) rises and the
+        cell's first Coulombic efficiency falls."""
         cell = self.lithium_metal_cell
         layup = cell.reference_electrode_assembly.layup
         fce, np_ratio = cell.first_coulombic_efficiency, layup.np_ratio
         loadings = (layup.cathode.mass_loading, layup.anode.mass_loading)
         material = layup.anode.formulation.active_material_1
-        self.assertGreater(material.first_cycle_efficiency, 85)  # graphite: 93.6 %
-        material.first_cycle_efficiency = 85
+        self.assertGreater(material.first_coulombic_efficiency, 85)  # graphite: 93.6 %
+        material.first_coulombic_efficiency = 85
         material.propagate_changes()
         layup = cell.reference_electrode_assembly.layup
         np.testing.assert_allclose(
