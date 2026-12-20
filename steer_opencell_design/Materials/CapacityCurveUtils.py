@@ -97,9 +97,11 @@ class CapacityCurveMixin:
 
         The charge is scaled to end at reversible / ``fce`` (a fraction) and the
         discharge moves with its end, keeping its shape and span (the reversible
-        capacity), so the branches still meet. On a charge that is not monotonic (a
-        few truncated anode curves) or does not start at 0, the branches can end
-        slightly apart.
+        capacity), so the branches still meet. Where truncation leaves a charge that
+        peaks before its last row (a few anode curves cut within their extrapolation
+        band), the discharge starts past the charge's end, by up to about 2 % of the
+        irreversible capacity. On a charge that starts above 0, a target near 100 %
+        can end the discharge before the charge's first point.
         """
         result = curve.copy()
         irr, rev = CapacityCurveMixin._calculate_capacity_curve_properties(result)
