@@ -79,7 +79,7 @@ without liquid takes ``electrolyte=None``.
 error, so a design can pass through such a state while it is edited).
 """
 
-__version__ = "1.8.1"
+__version__ = "1.9.0"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.
