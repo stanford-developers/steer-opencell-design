@@ -202,6 +202,16 @@ class TestLFPSingleCurve(unittest.TestCase):
         restored.voltage_cutoff = 4.0  # recomputes without one
         self.assertTrue(restored == self.material2)
 
+    def test_made_charged(self):
+        """Off unless set, and written only once it is, so older blobs are unchanged."""
+        self.assertFalse(self.material.made_charged)
+        self.assertNotIn("_made_charged", vars(self.material))
+        self.material.made_charged = True
+        restored = CathodeMaterial.deserialize(self.material.serialize())
+        self.assertTrue(restored.made_charged)
+        with self.assertRaises(TypeError):
+            self.material.made_charged = "yes"
+
     def test_equality(self):
         self.assertTrue(self.material == self.material)
         self.assertTrue(self.material != self.material2)

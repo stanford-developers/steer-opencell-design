@@ -843,6 +843,13 @@ class _ElectrodeFormulation(
         """Active materials mapped to their weight percentages (0-100)."""
         return {key: value * 100 for key, value in self._active_materials.items()}
 
+    @property
+    def made_charged(self) -> bool:
+        """Whether every active material in the blend is made charged
+        (see ``_ActiveMaterial.made_charged``)."""
+        blend = [m for m, fraction in self._active_materials.items() if fraction > 0]
+        return bool(blend) and all(material.made_charged for material in blend)
+
     # ------------------------------------------------------------------
     # Indexed slot getters
     #

@@ -703,6 +703,16 @@ class _ActiveMaterial(
         return 1.0, 100.0
 
     @property
+    def made_charged(self) -> bool:
+        """Whether the material goes into the cell in its charged state.
+
+        True for a cathode made without the lithium or sodium it cycles (sulfur) and
+        for an anode made full of it (a metal foil). False, the default, for a
+        material made discharged (NMC, Li₂S, graphite).
+        """
+        return getattr(self, "_made_charged", False)
+
+    @property
     def irreversible_specific_capacity(self) -> float:
         """Get the irreversible specific capacity in mAh/g."""
         return self._irreversible_specific_capacity * (S_TO_H * A_TO_mA / KG_TO_G)
@@ -889,6 +899,11 @@ class _ActiveMaterial(
         percent = float(percent)  # so a numpy int passes validate_percentage too
         self.validate_percentage(percent, name)
         self._first_coulombic_efficiency = percent / 100.0
+
+    @made_charged.setter
+    def made_charged(self, made_charged: bool) -> None:
+        self.validate_type(made_charged, bool, "made_charged")
+        self._made_charged = made_charged
 
     @specific_capacity_curves.setter
     @calculate_all_properties

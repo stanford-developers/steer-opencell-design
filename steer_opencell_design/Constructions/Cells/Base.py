@@ -87,6 +87,15 @@ class IonicPathwayWarning(UserWarning):
     """
 
 
+class LithiumInventoryWarning(UserWarning):
+    """The electrodes are built without the lithium or sodium the cell cycles, or with
+    only part of it (see ``_Cell.built_state_of_charge``).
+
+    A warning for the same reason as ``IonicPathwayWarning``: a design passes through
+    this state between swapping its cathode for sulfur and its anode for a foil.
+    """
+
+
 # A porosity (fraction) at or below this is closed: the rounding left by a dense
 # coating, not pores a liquid electrolyte can fill
 OPEN_POROSITY_MINIMUM = 1e-6
@@ -173,6 +182,7 @@ class _Cell(
         self._calculate_bulk_properties()
         self._calculate_electrochemical_properties()
         self._check_ionic_pathway()
+        self._check_lithium_inventory()
 
     def _check_ionic_pathway(self) -> None:
         """Warn (``IonicPathwayWarning``) when a layer has nothing to conduct ions through it."""
@@ -187,6 +197,26 @@ class _Cell(
                 "Add a solid electrolyte (solid_electrolytes in its formulation, or a "
                 f"SolidElectrolyteSeparator), or {remedy}.",
                 IonicPathwayWarning,
+            )
+
+    def _check_lithium_inventory(self) -> None:
+        """Warn (``LithiumInventoryWarning``) when the electrodes bring no lithium or
+        sodium to cycle, or bring only part of it."""
+        layup = self._reference_electrode_assembly._layup
+        cathode, anode = layup._cathode._formulation, layup._anode._formulation
+        if layup.built_charged:
+            if anode is None or not anode.made_charged:
+                warnings.warn(
+                    f"{self.name}: neither electrode brings the lithium or sodium to "
+                    "cycle. The cathode is made charged, so the anode has to be too, as "
+                    "a lithium foil is.",
+                    LithiumInventoryWarning,
+                )
+        elif any(m.made_charged and x > 0 for m, x in cathode._active_materials.items()):
+            warnings.warn(
+                f"{self.name}: the cathode blends materials made charged with materials "
+                "made discharged. The cell is treated as built discharged.",
+                LithiumInventoryWarning,
             )
 
     def _clip_tabs(self) -> None:
@@ -795,6 +825,8 @@ class _Cell(
                 if getattr(assembly, '_capacity_curve', None) is not None else None,
             'assembly_cathode_curve': assembly._cathode_capacity_curve.copy()
                 if getattr(assembly, '_cathode_capacity_curve', None) is not None else None,
+            'assembly_anode_curve': assembly._anode_capacity_curve.copy()
+                if getattr(assembly, '_anode_capacity_curve', None) is not None else None,
             # Cell curves & scalars
             'cell_curve': self._capacity_curve.copy()
                 if getattr(self, '_capacity_curve', None) is not None else None,
@@ -854,6 +886,8 @@ class _Cell(
             assembly._capacity_curve = s['assembly_curve']
         if s['assembly_cathode_curve'] is not None:
             assembly._cathode_capacity_curve = s['assembly_cathode_curve']
+        if s['assembly_anode_curve'] is not None:
+            assembly._anode_capacity_curve = s['assembly_anode_curve']
 
         if s['cell_curve'] is not None:
             self._capacity_curve = s['cell_curve']
@@ -1447,10 +1481,24 @@ class _Cell(
 
         The first discharge over the first charge: :attr:`reversible_capacity`
         over :attr:`irreversible_capacity`, so it moves with the operating
-        voltage window. None when there is no first charge to divide by.
+        voltage window. None when there is no first charge to divide by, as in
+        a cell built charged, which discharges first.
         """
         rev, irr = self._reversible_capacity, self._irreversible_capacity
-        return rev / irr * FRACTION_TO_PERCENT if irr > 0 else None
+        if irr <= 0 or self.built_state_of_charge:
+            return None
+        return rev / irr * FRACTION_TO_PERCENT
+
+    @property
+    def built_state_of_charge(self) -> float:
+        """State of charge the cell is built at, in %.
+
+        0 for a cell built discharged, whose cathode brings the lithium or sodium
+        (NMC, LFP, Li₂S), and 100 for one built charged, whose anode does (sulfur
+        with a lithium foil). The cathode's active materials decide it, through
+        their ``made_charged``.
+        """
+        return 100.0 if self._reference_electrode_assembly._layup.built_charged else 0.0
 
     @property
     def capacity_loss_range(self) -> Tuple[float, float]:
