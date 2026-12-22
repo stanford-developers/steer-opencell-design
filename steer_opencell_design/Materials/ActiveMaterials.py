@@ -712,14 +712,40 @@ class _ActiveMaterial(
         """
         return getattr(self, "_made_charged", False)
 
-    def _full_capacity(self) -> float:
+    def _full_capacity(self, scaled: bool = True) -> float:
         """Specific capacity (A s/kg) when fully charged, at the end of the longest
-        curve, whatever the voltage cutoff."""
+        curve, whatever the voltage cutoff; without its capacity scalings if not
+        ``scaled``."""
         material = copy(self)
+        if not scaled:
+            material._irreversible_specific_capacity_scaling = 1.0
+            material._reversible_specific_capacity_scaling = 1.0
         limit = max if isinstance(self, CathodeMaterial) else min
         material._voltage_cutoff = limit(self._voltage_operation_window)
         material._refresh_specific_capacity_curve()
         return material._irreversible_specific_capacity
+
+    @property
+    def expansion_coefficient(self) -> Optional[float]:
+        """How much bigger the material is fully charged than discharged, in % of its
+        as-made volume; None when it is not known.
+
+        Fully charged is the end of its longest measured curve. The change follows the
+        charge, so a material whose capacity is scaled changes size in proportion.
+        Graphite is about +13, sulfur (made charged) about -79 and a lithium foil,
+        which the first discharge uses up, +100. Only :meth:`_Cell.at_state_of_charge`
+        reads it: a material's density is always its as-made one.
+        """
+        fraction = getattr(self, "_expansion_coefficient", None)
+        return None if fraction is None else fraction * 100
+
+    @property
+    def expansion_coefficient_range(self) -> Tuple:
+        return -100.0, 300.0
+
+    @property
+    def expansion_coefficient_hard_range(self) -> Tuple:
+        return -1000.0, 1000.0
 
     @property
     def irreversible_specific_capacity(self) -> float:
@@ -913,6 +939,19 @@ class _ActiveMaterial(
     def made_charged(self, made_charged: bool) -> None:
         self.validate_type(made_charged, bool, "made_charged")
         self._made_charged = made_charged
+
+    @expansion_coefficient.setter
+    def expansion_coefficient(self, percent: Optional[float]) -> None:
+        if percent is not None:
+            self.validate_number(percent, "Expansion coefficient")
+            low, high = self.expansion_coefficient_hard_range
+            if not low <= percent <= high:
+                raise ValueError(
+                    f"Expansion coefficient must be between {low:g} and {high:g} %. "
+                    f"Provided: {percent}."
+                )
+            percent = percent / 100.0
+        self._expansion_coefficient = percent
 
     @specific_capacity_curves.setter
     @calculate_all_properties

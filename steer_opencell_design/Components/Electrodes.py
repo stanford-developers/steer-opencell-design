@@ -74,6 +74,9 @@ class _Electrode(
     # An anode-free anode's interlayer (see Anode); class level for cathodes and old blobs
     _interlayer = None
 
+    # Through-thickness stiffness (Pa) of the coating, unless set
+    _coating_stiffness: float
+
     def __init__(
         self,
         formulation: Optional[_ElectrodeFormulation],
@@ -1285,6 +1288,17 @@ class _Electrode(
         return round_dict_recursive(self._mass_breakdown, precision=None, unit_conversion=KG_TO_G)
 
     @property
+    def coating_stiffness(self) -> float:
+        """Through-thickness stiffness of the coating in MPa, as it starts to compress
+        (read by :meth:`_Cell.at_state_of_charge`)."""
+        return self._coating_stiffness * 1e-6
+
+    @coating_stiffness.setter
+    def coating_stiffness(self, stiffness: float) -> None:
+        self.validate_positive_float(stiffness, "coating stiffness", strictly=True)
+        self._coating_stiffness = stiffness * 1e6
+
+    @property
     def porosity(self) -> float:
         """
         Get the porosity of the electrode.
@@ -1791,6 +1805,8 @@ class Anode(_Electrode):
     # An Anode is the one electrode that may be formulation-free
     _allows_anode_free = True
 
+    _coating_stiffness = 165e6  # calendered graphite, over its states of charge
+
     def __init__(
         self,
         formulation: Optional[AnodeFormulation] = None,
@@ -1950,6 +1966,8 @@ class Cathode(_Electrode):
     """
     A class representing a cathode in a battery system, inheriting from the _Electrode base class.
     """
+
+    _coating_stiffness = 230e6  # calendered NMC811, over its states of charge
 
     def __init__(
         self,

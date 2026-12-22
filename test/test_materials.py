@@ -248,6 +248,28 @@ class TestLFPSingleCurve(unittest.TestCase):
         self.assertAlmostEqual(anode.irreversible_specific_capacity, 370, places=3)
         self.assertAlmostEqual(anode.reversible_specific_capacity, 340, places=3)
 
+    def test_expansion_coefficient(self):
+        """Written only once set; it belongs to the longest curve, not to the cutoff or
+        to a capacity scaling."""
+        self.assertIsNone(self.material.expansion_coefficient)
+        self.assertNotIn("_expansion_coefficient", vars(self.material))
+        full = self.material._full_capacity(scaled=False)
+        self.material.voltage_cutoff = self.material.voltage_cutoff_range[0]
+        self.material.irreversible_specific_capacity_scaling_percentage = -20
+        self.assertAlmostEqual(self.material._full_capacity(scaled=False), full)
+        self.assertAlmostEqual(self.material._full_capacity(), 0.8 * full)
+
+        self.material.expansion_coefficient = np.int64(-7)
+        self.assertAlmostEqual(self.material.expansion_coefficient, -7)
+        restored = CathodeMaterial.deserialize(self.material.serialize())
+        self.assertAlmostEqual(restored.expansion_coefficient, -7)
+        self.material.expansion_coefficient = None
+        self.assertIsNone(self.material.expansion_coefficient)
+        with self.assertRaises(ValueError):
+            self.material.expansion_coefficient = 1001
+        with self.assertRaises(TypeError):
+            self.material.expansion_coefficient = True
+
     def test_equality(self):
         self.assertTrue(self.material == self.material)
         self.assertTrue(self.material != self.material2)

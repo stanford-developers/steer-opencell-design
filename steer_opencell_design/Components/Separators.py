@@ -50,6 +50,9 @@ class Separator(
     # SolidElectrolyteSeparator for one coated onto the cathode)
     _deposition = "freestanding"
 
+    # Through-thickness stiffness (Pa), unless set: polypropylene wet with electrolyte
+    _stiffness = 115e6
+
     def __init__(
         self,
         material: SeparatorMaterial,
@@ -417,6 +420,17 @@ class Separator(
         )
 
     @property
+    def stiffness(self) -> float:
+        """Through-thickness stiffness in MPa, as the separator starts to compress
+        (read by :meth:`_Cell.at_state_of_charge`)."""
+        return self._stiffness * 1e-6
+
+    @stiffness.setter
+    def stiffness(self, stiffness: float) -> None:
+        self.validate_positive_float(stiffness, "stiffness", strictly=True)
+        self._stiffness = stiffness * 1e6
+
+    @property
     def pore_volume(self) -> float:
         """Get the separator pore volume in mm³."""
         if self._pore_volume is None:
@@ -560,6 +574,8 @@ class SolidElectrolyteSeparator(Separator):
     """
 
     _DEPOSITIONS = ("freestanding", "coated_on_cathode", "coated_on_anode")
+
+    _stiffness = 20e9  # a pressed sulfide's; oxides are stiffer still
 
     def __init__(
         self,
