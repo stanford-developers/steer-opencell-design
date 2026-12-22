@@ -158,7 +158,7 @@ class TestStateOfCharge(unittest.TestCase):
     def test_what_stays_as_built(self):
         cell = load("NMC811 Stacked Pouch Cell")
         charged = cell.at_state_of_charge(100)
-        self.assertIs(charged._encapsulation._parent, charged)  # its parts know the copy
+        self.assertIs(charged._electrode_assemblies[0]._parent, charged)
         for name in ("mass", "cost", "energy", "reversible_capacity", "irreversible_capacity"):
             self.assertEqual(getattr(charged, name), getattr(cell, name))
         self.assertEqual(charged.electrolyte.volume, cell.electrolyte.volume)
