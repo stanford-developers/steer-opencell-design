@@ -733,6 +733,8 @@ All cell types (`CylindricalCell`, `PrismaticCell`, `PouchCell`, `FlexFrameCell`
 | `volumetric_energy` | Wh/L | Volumetric energy density |
 | `cost_per_energy` | $/kWh | Normalized cost per energy |
 | `capacity_loss` | Ah | Capacity remaining at minimum voltage |
+| `first_coulombic_efficiency` | % | First discharge over first charge; `None` for a cell built charged |
+| `built_state_of_charge` | % | 0 for a cell built discharged, 100 for one built charged (its cathode is `made_charged`) |
 | `capacity_curve` | DataFrame | Full-cell voltage vs. capacity data |
 | `cathode_capacity_curve` | DataFrame | Cathode half-cell curve |
 | `anode_capacity_curve` | DataFrame | Anode half-cell curve |
@@ -948,6 +950,8 @@ Shared by `Laminate`, `MonoLayer`, `ZFoldMonoLayer`.
 | `irreversible_specific_capacity` | mAh/g | Irreversible specific capacity |
 | `reversible_specific_capacity_scaling_percentage` | % | Scaling adjustment for reversible capacity |
 | `irreversible_specific_capacity_scaling_percentage` | % | Scaling adjustment for irreversible capacity |
+| `first_coulombic_efficiency` | % | Reversible over irreversible capacity; `None` keeps the measured curve's |
+| `made_charged` | bool | Goes into the cell charged: a sulfur cathode, a metal foil anode (default `False`) |
 | `voltage_cutoff` | V | Voltage cutoff for half-cell curves |
 | `specific_capacity_curves` | list | List of DataFrames (raw curve data) |
 | `extrapolation_window` | V | Extrapolation window |

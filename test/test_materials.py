@@ -202,6 +202,52 @@ class TestLFPSingleCurve(unittest.TestCase):
         restored.voltage_cutoff = 4.0  # recomputes without one
         self.assertTrue(restored == self.material2)
 
+    def test_made_charged(self):
+        """Off unless set, and written only once it is, so older blobs are unchanged."""
+        self.assertFalse(self.material.made_charged)
+        self.assertNotIn("_made_charged", vars(self.material))
+        self.material.made_charged = True
+        restored = CathodeMaterial.deserialize(self.material.serialize())
+        self.assertTrue(restored.made_charged)
+        with self.assertRaises(TypeError):
+            self.material.made_charged = "yes"
+
+    def test_a_curve_measured_from_its_discharge(self):
+        """Sulfur gives more on its first discharge than it takes back: its branches keep
+        their labels, and meet fully charged. The same for a curve that loses nothing."""
+        q = np.linspace(0, 1, 21)
+        for taken in (1400, 1600):  # of the 1600 mAh/g it gave
+            curve = pd.DataFrame({
+                "specific_capacity": np.concatenate((1600 * q, taken * q)),
+                "voltage": np.concatenate((2.4 - 0.6 * q, 1.9 + 0.7 * q)),
+                "direction": ["discharge"] * 21 + ["charge"] * 21,
+            })
+            sulfur = CathodeMaterial(
+                name="Sulfur", reference="Li/Li+", specific_cost=1, density=2.07,
+                specific_capacity_curves=curve,
+            )
+            self.assertAlmostEqual(sulfur.voltage_cutoff, 2.6)
+            self.assertAlmostEqual(sulfur.reversible_specific_capacity, 1600, places=3)
+            self.assertAlmostEqual(sulfur.irreversible_specific_capacity, 1600, places=3)
+            built = sulfur.specific_capacity_curve
+            for direction, at in (("discharge", 1.8), ("charge", 1.9)):
+                branch = built[built["Direction"] == direction].sort_values("Specific Capacity (mAh/g)")
+                self.assertAlmostEqual(branch["Voltage (V)"].iloc[0], at)
+                self.assertGreater(branch["Voltage (V)"].iloc[-1], 2.39)
+
+        # half-cell labels of an anode, whose lithiation is called its discharge, are
+        # still turned round
+        anode = AnodeMaterial(
+            name="Graphite", reference="Li/Li+", specific_cost=1, density=2.25,
+            specific_capacity_curves=pd.DataFrame({
+                "specific_capacity": np.concatenate((370 * q, 340 * q)),
+                "voltage": np.concatenate((1.0 - 0.99 * q, 0.02 + q)),
+                "direction": ["discharge"] * 21 + ["charge"] * 21,
+            }),
+        )
+        self.assertAlmostEqual(anode.irreversible_specific_capacity, 370, places=3)
+        self.assertAlmostEqual(anode.reversible_specific_capacity, 340, places=3)
+
     def test_equality(self):
         self.assertTrue(self.material == self.material)
         self.assertTrue(self.material != self.material2)

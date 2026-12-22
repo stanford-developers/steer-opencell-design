@@ -139,13 +139,15 @@ class _ElectrodeAssembly(
             _capacity_curve[:, 0] *= self._interfacial_area
             self._capacity_curve = _capacity_curve
 
-        if self._layup._cathode._areal_capacity_curve is not None:
-            _cathode_capacity_curve = self._layup._cathode._areal_capacity_curve.copy()
+        _cathode_areal_curve, _anode_areal_curve = self._layup._half_cell_areal_curves()
+
+        if _cathode_areal_curve is not None:
+            _cathode_capacity_curve = _cathode_areal_curve.copy()
             _cathode_capacity_curve[:, 0] *= self._interfacial_area
             self._cathode_capacity_curve = _cathode_capacity_curve
 
-        if self._layup._anode._areal_capacity_curve is not None:
-            _anode_capacity_curve = self._layup._anode._areal_capacity_curve.copy()
+        if _anode_areal_curve is not None:
+            _anode_capacity_curve = _anode_areal_curve.copy()
             _anode_capacity_curve[:, 0] *= self._interfacial_area
             self._anode_capacity_curve = _anode_capacity_curve
 

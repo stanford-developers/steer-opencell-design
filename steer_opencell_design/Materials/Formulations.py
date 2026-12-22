@@ -171,13 +171,24 @@ class _ElectrodeFormulation(
         self._check_formulation()
         self._calculate_all_properties()
 
-    # A volume-based formulation is written as schema version 1, so an engine from
-    # before 1.7.0 refuses it rather than read its volume fractions as mass
-    # fractions. A mass-based one stays unversioned and loads in any engine.
-    _schema_version = 1
+    # A formulation is written with a schema version only where an older engine would
+    # misread it, and refuses it instead: 1 for volume fractions (read as mass fractions
+    # before 1.7.0), 2 with an active material made charged (paired with the other
+    # electrode as if it were not, before 1.10.0). Any other loads in any engine.
+    _schema_version = 2
 
     def _version_marker(self) -> dict:
-        return super()._version_marker() if self._basis == "volume" else {}
+        charged = any(material.made_charged for material in self._active_materials)
+        version = 2 if charged else int(self._basis == "volume")
+        return {"__schema_version__": version} if version else {}
+
+    @classmethod
+    def _migrate(cls, data: dict, version: int) -> dict:
+        """An engine older than 1.10.0 took no notice of a material made charged, and
+        what it built with one is read as it built it."""
+        for item in data.get("_active_materials", {}).get("items", ()):
+            item["key"].pop("_made_charged", None)
+        return data
 
     @classmethod
     def _from_dict(cls, data: dict):
@@ -842,6 +853,31 @@ class _ElectrodeFormulation(
     def active_materials(self) -> Dict[_ActiveMaterial, float]:
         """Active materials mapped to their weight percentages (0-100)."""
         return {key: value * 100 for key, value in self._active_materials.items()}
+
+    def _made_states(self) -> set:
+        """Which of ``made_charged``'s two values the active materials in the blend have."""
+        return {material.made_charged for material, x in self._active_materials.items() if x > 0}
+
+    def _made_capacity(self) -> float:
+        """Charge (A s per kg of coating) the electrode is made holding: the full
+        capacity of its active materials made charged."""
+        fractions = [fraction for _, fraction in self._converted_fractions("mass")]
+        return sum(
+            fraction * material._full_capacity()
+            for material, fraction in zip(self._active_materials, fractions)
+            if fraction > 0 and material.made_charged
+        )
+
+    @property
+    def made_charged(self) -> bool:
+        """Whether most of the electrode's capacity is in active materials made charged
+        (see ``_ActiveMaterial.made_charged``)."""
+        if len(self._made_states()) < 2:
+            return True in self._made_states()
+        capacity = {True: 0.0, False: 0.0}
+        for material, (_, fraction) in zip(self._active_materials, self._converted_fractions("mass")):
+            capacity[material.made_charged] += fraction * material._irreversible_specific_capacity
+        return capacity[True] > capacity[False]
 
     # ------------------------------------------------------------------
     # Indexed slot getters

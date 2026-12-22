@@ -17,7 +17,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from typing import List, Tuple, Union, Optional, Type
-from copy import deepcopy
+from copy import copy, deepcopy
 import base64
 from io import StringIO
 
@@ -703,6 +703,25 @@ class _ActiveMaterial(
         return 1.0, 100.0
 
     @property
+    def made_charged(self) -> bool:
+        """Whether the material goes into the cell in its charged state.
+
+        True for a cathode made without the lithium or sodium it cycles (sulfur) and
+        for an anode made full of it (a metal foil). False, the default, for a
+        material made discharged (NMC, Li₂S, graphite).
+        """
+        return getattr(self, "_made_charged", False)
+
+    def _full_capacity(self) -> float:
+        """Specific capacity (A s/kg) when fully charged, at the end of the longest
+        curve, whatever the voltage cutoff."""
+        material = copy(self)
+        limit = max if isinstance(self, CathodeMaterial) else min
+        material._voltage_cutoff = limit(self._voltage_operation_window)
+        material._refresh_specific_capacity_curve()
+        return material._irreversible_specific_capacity
+
+    @property
     def irreversible_specific_capacity(self) -> float:
         """Get the irreversible specific capacity in mAh/g."""
         return self._irreversible_specific_capacity * (S_TO_H * A_TO_mA / KG_TO_G)
@@ -890,6 +909,11 @@ class _ActiveMaterial(
         self.validate_percentage(percent, name)
         self._first_coulombic_efficiency = percent / 100.0
 
+    @made_charged.setter
+    def made_charged(self, made_charged: bool) -> None:
+        self.validate_type(made_charged, bool, "made_charged")
+        self._made_charged = made_charged
+
     @specific_capacity_curves.setter
     @calculate_all_properties
     def specific_capacity_curves(self, specific_capacity_curves: Union[List[pd.DataFrame], pd.DataFrame]) -> None:
@@ -924,11 +948,36 @@ class _ActiveMaterial(
         ]
 
         processed_curves = [
-            self.process_specific_capacity_curves(curve_array.copy())
+            self.process_specific_capacity_curves(self._with_longer_charge(curve_array))
             for curve_array in array_list
         ]
 
         self._specific_capacity_curves = processed_curves
+
+    def _with_longer_charge(self, curve: np.ndarray) -> np.ndarray:
+        """A copy of a raw curve, its charge at least as long as its discharge.
+
+        Processing takes the longer branch for the charge, as a first charge is. That
+        would turn round a material measured from its first discharge, such as sulfur,
+        whose discharge is the longer one. Where the voltages show the labels are right
+        (a cathode's rises on charge, an anode's falls), its charge is made longer
+        instead, from the start, so that it still ends fully charged.
+        """
+        charge, discharge = curve[curve[:, 2] == 1].copy(), curve[curve[:, 2] == -1]
+        if not len(charge) or not len(discharge):
+            return curve.copy()
+
+        def rise(branch: np.ndarray) -> float:
+            first, last = branch[:, 0].argmin(), branch[:, 0].argmax()
+            change = branch[last, 1] - branch[first, 1]
+            return change if isinstance(self, CathodeMaterial) else -change
+
+        missing = np.ptp(discharge[:, 0]) - np.ptp(charge[:, 0])
+        if missing < 0 or not rise(charge) > 0 > rise(discharge):
+            return curve.copy()
+        start = charge[charge[:, 0].argmin()].copy()
+        charge[:, 0] += missing + 1e-9 * np.ptp(discharge[:, 0])
+        return np.vstack((start, charge, discharge))
 
     @extrapolation_window.setter
     @calculate_all_properties

@@ -5026,6 +5026,405 @@ class TestSolidStateCell(unittest.TestCase):
         self.assertEqual(_ionic_warnings(caught), [])
 
 
+class TestBuiltCharged(unittest.TestCase):
+    """Cells whose anode brings the lithium: a sulfur cathode with a lithium foil."""
+
+    FOIL_DENSITY, FOIL_CAPACITY = 0.534, 3861.0  # g/cm³, mAh/g
+
+    def setUp(self):
+        self.cell = ocd.PouchCell.from_database(
+            "NMC811 Stacked Pouch Cell", table_name="cell_references"
+        )
+
+    @property
+    def layup(self):
+        return self.cell.reference_electrode_assembly.layup
+
+    def sulfur(self, name="Sulfur"):
+        sulfur = ocd.CathodeMaterial.from_database("Li₂S")
+        sulfur.name, sulfur.density, sulfur.made_charged = name, 2.07, True
+        return sulfur
+
+    def use_sulfur(self):
+        self.layup.cathode.formulation.active_material_1 = self.sulfur()
+        return self.recompute(self.layup.cathode.formulation)
+
+    def lithium(self, voltage=0.0, made_charged=True):
+        lithium = ocd.AnodeMaterial(
+            name="Lithium",
+            specific_capacity_curves=pd.DataFrame({
+                "specific_capacity": [0, self.FOIL_CAPACITY, self.FOIL_CAPACITY, 0],
+                "voltage": [voltage] * 4,
+                "direction": ["charge", "charge", "discharge", "discharge"],
+            }),
+            density=self.FOIL_DENSITY, specific_cost=100, reference="Li/Li+",
+        )
+        lithium.made_charged = made_charged
+        return lithium
+
+    def use_foil(self, thickness, voltage=0.0, made_charged=True):
+        self.layup.anode = ocd.Anode(
+            formulation=ocd.AnodeFormulation(
+                active_materials={self.lithium(voltage, made_charged): 100}
+            ),
+            current_collector=deepcopy(self.layup.anode.current_collector),
+            mass_loading=thickness * 1e-4 * self.FOIL_DENSITY * 1e3,
+            porosity=0,
+        )
+        return self.recompute(self.layup)
+
+    def recompute(self, component):
+        """Propagate an edit and return the inventory warnings it raised."""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            component.propagate_changes()
+        kind = ocd.LithiumInventoryWarning
+        return {str(w.message) for w in caught if issubclass(w.category, kind)}
+
+    def assert_first_discharge_follows_the_sulfur(self):
+        """The cell starts at the sulfur's charged end and gives what the sulfur gives
+        there, less the foil's 0 V: on its curve and on the half-cells drawn with it."""
+        cell = self.cell
+        built = cell._capacity_as_built() / 3600
+        full = cell.capacity_curve[cell.capacity_curve["direction"] == "discharge"]
+        half = cell.cathode_capacity_curve
+        half = half[half["direction"] == "discharge"].sort_values("Capacity (Ah)")
+        for share in (0.02, 0.3, 0.9):
+            capacity = built - share * (built - cell.capacity_loss)
+            if capacity > full["Capacity (Ah)"].max():
+                continue
+            voltages = [
+                np.interp(capacity, c["Capacity (Ah)"], c["Voltage (V)"])
+                for c in (full.sort_values("Capacity (Ah)"), half)
+            ]
+            self.assertAlmostEqual(*voltages, places=2)
+
+    def test_the_cathode_decides_the_built_state(self):
+        """A stored cell edited into a sulfur | foil one, warning on the way there."""
+        self.assertEqual(self.recompute(self.layup), set())
+        self.assertEqual(self.cell.built_state_of_charge, 0)
+        self.assertEqual(self.cell._capacity_as_built(), 0)
+        self.assertIsNotNone(self.cell.first_coulombic_efficiency)
+
+        (message,) = self.use_sulfur()  # still on graphite
+        self.assertIn("neither electrode brings the lithium", message)
+        self.assertEqual(self.cell.built_state_of_charge, 100)
+
+        self.assertEqual(self.use_foil(60), set())
+        self.assertEqual(self.cell.built_state_of_charge, 100)
+        self.assertIsNone(self.cell.first_coulombic_efficiency)  # no first charge
+        restored = ocd.PouchCell.deserialize(self.cell.serialize())
+        self.assertEqual(restored, self.cell)
+        self.assertEqual(restored.built_state_of_charge, 100)
+
+        self.layup.anode = ocd.Anode(current_collector=deepcopy(self.layup.anode.current_collector))
+        (message,) = self.recompute(self.layup)  # anode-free: no lithium again
+        self.assertIn("neither electrode brings the lithium", message)
+
+    def test_the_electrodes_meet_at_their_charged_ends(self):
+        self.use_sulfur()
+        for foil in (20, 400):  # the foil, then the sulfur, runs out first
+            self.use_foil(foil)
+            cathode, anode = self.layup.cathode, self.layup.anode
+            capacities = [
+                electrode.areal_capacity_curve["Areal Capacity (mAh/cm²)"].max()
+                for electrode in (cathode, anode)
+            ]
+            self.assertAlmostEqual(self.layup.np_ratio, capacities[1] / capacities[0])
+            full = self.layup.areal_capacity_curve["Areal Capacity (mAh/cm²)"]
+            self.assertEqual(full.min(), 0)
+            self.assertAlmostEqual(full.max(), min(capacities), places=5)
+
+            # the cell starts at the sulfur's highest voltage, whichever runs out first
+            self.cell.minimum_operating_voltage = self.cell.minimum_operating_voltage_range[0]
+            top = cathode.formulation.voltage_cutoff
+            self.assertAlmostEqual(self.cell.capacity_curve["Voltage (V)"].max(), top, places=6)
+            self.assertAlmostEqual(self.cell._capacity_as_built() / 3600, self.cell.irreversible_capacity)
+            self.assert_first_discharge_follows_the_sulfur()
+
+            # the half-cells are drawn on the same axis, here and in the cell (whose
+            # voltage and capacity ranges are probed at other cutoffs)
+            for trace in self.layup.plot_areal_capacity_curve().data:
+                self.assertAlmostEqual(max(trace.x), full.max(), places=5)
+            curves = ("capacity_curve", "cathode_capacity_curve", "anode_capacity_curve")
+            for level in (self.cell, self.cell.reference_electrode_assembly):
+                ends = [getattr(level, name)["Capacity (Ah)"].max() for name in curves]
+                np.testing.assert_allclose(ends, ends[0], rtol=1e-6)
+            # the assembly copies have their curves cleared, and plot without them
+            self.cell.electrode_assemblies[0].layup.plot_areal_capacity_curve()
+
+    def test_a_lower_maximum_voltage_leaves_sulfur_uncharged(self):
+        """It takes what the sulfur no longer recharges, and brings no lithium in: the
+        foil still ends where the sulfur was made."""
+        self.use_sulfur()
+        for foil in (20, 400):
+            with self.subTest(foil=foil):
+                self.use_foil(foil)
+                self.cell.maximum_operating_voltage = self.cell.maximum_operating_voltage_range[1]
+                self.cell.minimum_operating_voltage = self.cell.minimum_operating_voltage_range[0]
+                area = self.cell.reference_electrode_assembly._interfacial_area
+                sulfur = lambda: self.layup.cathode._areal_capacity_curve[:, 0].max() * area / 3600
+                capacity, charged = self.cell.irreversible_capacity, sulfur()
+                low, high = self.cell.irreversible_capacity_range
+                self.assertLess(low, high)
+
+                self.cell.maximum_operating_voltage = 3.0
+                lost = charged - sulfur()
+                self.assertGreater(lost, 1)
+                self.assertAlmostEqual(self.cell.irreversible_capacity, capacity - lost, places=3)
+                self.assertAlmostEqual(self.cell._capacity_as_built() / 3600, capacity, places=3)
+                self.assertAlmostEqual(self.cell.capacity_curve["Voltage (V)"].max(), 3.0, places=3)
+                self.assert_first_discharge_follows_the_sulfur()
+                foil_curve = self.cell.anode_capacity_curve["Capacity (Ah)"]  # drawn as used
+                self.assertAlmostEqual(foil_curve.max(), capacity - lost, places=3)
+                # the capacity's setter solves for the voltage again
+                self.cell.irreversible_capacity = capacity - lost / 2
+                self.assertAlmostEqual(self.cell.irreversible_capacity, capacity - lost / 2, places=1)
+
+    def capacity_of(self, electrode):
+        """What an electrode holds over the cell's facing area, in Ah."""
+        assembly = self.cell.reference_electrode_assembly
+        areal = electrode._areal_capacity_curve[:, 0].max()
+        return areal * assembly._interfacial_area * self.cell.n_electrode_assembly / 3600
+
+    def test_a_foil_too_small_for_the_cutoff(self):
+        """Once the cathode is left with more uncharged than the foil holds, nothing can
+        be cycled; and probing the ranges down there leaves the cell as it was."""
+        self.use_sulfur()
+        self.use_foil(3)
+        foil = self.capacity_of(self.layup.anode)
+        self.assertAlmostEqual(self.cell._capacity_as_built() / 3600, foil, places=3)
+        self.assertAlmostEqual(self.cell.irreversible_capacity, foil, places=3)
+        for level in (self.cell, self.cell.reference_electrode_assembly):
+            anode, full = level.anode_capacity_curve, level.capacity_curve
+            self.assertAlmostEqual(anode["Capacity (Ah)"].max(), foil, places=3)
+            self.assertAlmostEqual(anode["Capacity (Ah)"].max(), full["Capacity (Ah)"].max(), places=6)
+        low, high = self.cell.irreversible_capacity_range
+        self.assertAlmostEqual(low, 0)
+        self.assertAlmostEqual(high, foil, places=3)
+
+    def test_a_wound_cell(self):
+        """The same pairing in a jelly roll, whose anode is wound in place."""
+        self.cell = ocd.CylindricalCell.from_database(
+            "NMC811 Cylindrical Tabbed Cell", table_name="cell_references"
+        )
+        self.use_sulfur()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self.layup.anode.formulation.active_material_1 = self.lithium()
+            self.layup.anode.formulation.propagate_changes()
+            self.layup.anode.mass_loading = 1.0  # less than the sulfur can take
+            self.layup.anode.propagate_changes()
+        self.cell.minimum_operating_voltage = self.cell.minimum_operating_voltage_range[0]
+        self.assertLess(self.layup.np_ratio, 1)
+        self.assertAlmostEqual(self.cell.irreversible_capacity, self.capacity_of(self.layup.anode), places=4)
+        self.assert_first_discharge_follows_the_sulfur()
+        top = self.layup.cathode.formulation.voltage_cutoff  # the sulfur's, less 0 V
+        self.assertAlmostEqual(self.cell.capacity_curve["Voltage (V)"].max(), top, places=6)
+
+    def test_several_assemblies_and_back_to_a_plain_cell(self):
+        self.use_sulfur()
+        self.use_foil(20)
+        built = self.cell._capacity_as_built()
+        self.cell.n_electrode_assembly = 2
+        self.assertAlmostEqual(self.cell._capacity_as_built(), 2 * built)
+        self.assertAlmostEqual(self.cell.irreversible_capacity * 3600, 2 * built)
+
+        # unmarked again, the pairing leaves nothing behind
+        for electrode in (self.layup.cathode, self.layup.anode):
+            electrode.formulation.active_material_1.made_charged = False
+            electrode.formulation.active_material_1.propagate_changes()
+        self.assertEqual(self.cell._capacity_as_built(), 0)
+        for curve in (self.cell.cathode_capacity_curve, self.cell.anode_capacity_curve):
+            self.assertAlmostEqual(curve["Capacity (Ah)"].min(), 0, places=4)
+        half_cells = self.layup._half_cell_areal_curves()
+        self.assertIs(half_cells[0], self.layup.cathode._areal_capacity_curve)
+        self.assertIs(half_cells[1], self.layup.anode._areal_capacity_curve)
+
+    def test_a_foil_does_not_limit_a_cathode_with_its_own_lithium(self):
+        """What a lithium-rich cathode sends over is plated on top of the foil, at the
+        foil's own voltage."""
+        self.assertEqual(self.use_foil(50), set())
+        capacity, energy = self.cell.reversible_capacity, self.cell.energy
+        self.assertGreater(self.layup.np_ratio, 1)
+        self.use_foil(5)
+        self.assertLess(self.layup.np_ratio, 1)
+        self.assertAlmostEqual(self.cell.reversible_capacity, capacity)
+        self.assertEqual(self.cell.built_state_of_charge, 0)
+
+        self.use_foil(50, voltage=0.6)  # an alloy, such as Li-In
+        alloy = self.cell.energy
+        self.assertAlmostEqual(energy - alloy, 0.6 * self.cell.reversible_capacity, delta=0.02 * energy)
+        self.use_foil(50, voltage=0.6, made_charged=False)  # big enough not to limit
+        self.assertAlmostEqual(self.cell.energy, alloy, places=3)
+
+    def set_blend(self, electrode, material_1, material_2, share_2):
+        """Give an electrode's active slots two materials; returns the warnings raised."""
+        formulation = electrode.formulation
+        total = sum(formulation.active_materials.values())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # 100 % only once every slot is set
+            formulation.active_material_1 = material_1
+            formulation.active_material_2 = material_2
+            formulation.active_material_1_weight = total * (1 - share_2)
+            formulation.active_material_2_weight = total * share_2
+        return self.recompute(formulation)
+
+    def test_blends_cycle_the_lithium_they_are_made_with(self):
+        """What a cathode blend brings of its own adds to the foil's, up to all it can
+        take, and the cell can be saved and copied."""
+        self.use_sulfur()
+        for foil in (5, 400):
+            self.use_foil(foil)
+            for share in (0, 0.01, 0.3, 0.9):
+                with self.subTest(foil=foil, li2s=share):
+                    li2s = ocd.CathodeMaterial.from_database("Li₂S")
+                    said = self.set_blend(self.layup.cathode, self.sulfur(), li2s, share)
+                    cathode, anode = (self.capacity_of(e) for e in (self.layup.cathode, self.layup.anode))
+                    expected = min(cathode, anode + share * cathode)
+                    self.assertAlmostEqual(self.cell.irreversible_capacity, expected, places=2)
+                    built = self.cell._capacity_as_built() / 3600
+                    self.assertAlmostEqual(built, expected - share * cathode, places=2)
+
+                    state = "charged" if share < 0.5 else "discharged"
+                    self.assertEqual(self.cell.built_state_of_charge, 100 if state == "charged" else 0)
+                    if share:  # a material with no share does not count
+                        (message,) = said
+                        self.assertIn(f"taken to be built {state}, as most", message)
+                    else:
+                        self.assertEqual(said, set())
+        # still a blend: its assembly copies have their curves cleared
+        restored = ocd.PouchCell.deserialize(self.cell.serialize())
+        self.assertEqual(restored, self.cell)
+
+    def test_an_anode_made_with_some_lithium(self):
+        """Silicon made charged in graphite: all a sulfur cathode gets, and on an NMC one
+        it makes up for some of the first charge's loss."""
+        silicon, graphite = (
+            ocd.AnodeMaterial.from_database(name) for name in ("Si (Vendor A)", "Synthetic Graphite")
+        )
+        plain = self.cell.reversible_capacity
+        self.set_blend(self.layup.anode, deepcopy(silicon), graphite, 0.98)
+        blend, loading = self.cell.reversible_capacity, self.layup.anode.mass_loading
+        silicon.made_charged = True
+        self.assertEqual(self.set_blend(self.layup.anode, silicon, graphite, 0.98), set())
+        self.assertEqual(self.layup.anode.mass_loading, loading)
+        self.assertEqual(self.cell.built_state_of_charge, 0)
+        self.assertGreater(self.cell.reversible_capacity, blend)
+        self.assertGreater(plain, 0)
+
+        self.assertEqual(self.use_sulfur(), set())
+        made = self.layup._made_areal_charges()[1]
+        area = self.cell.reference_electrode_assembly._interfacial_area
+        self.assertAlmostEqual(self.cell.irreversible_capacity, made * area / 3600, delta=0.1)
+
+    def test_an_older_engine_refuses_the_formulation(self):
+        """It would pair the electrodes as if none were made charged. The material alone,
+        and every other formulation, stay readable."""
+        marker = lambda thing: thing._version_marker().get("__schema_version__", 0)
+        formulation = self.layup.cathode.formulation
+        self.assertEqual(marker(formulation), 0)
+        formulation.basis = "volume"
+        self.assertEqual(marker(formulation), 1)
+        formulation.active_material_1 = self.sulfur()
+        self.assertEqual(marker(formulation), 2)
+        self.assertEqual(marker(formulation.active_material_1), 0)
+        restored = type(formulation).deserialize(formulation.serialize())
+        self.assertTrue(restored.made_charged)
+        self.assertEqual(restored.basis, "volume")
+        # with no share yet, too: raising it later must not have lost the flag
+        self.set_blend(self.layup.cathode, ocd.CathodeMaterial.from_database("Li₂S"), self.sulfur(), 0.0)
+        restored = type(self.cell).deserialize(self.cell.serialize())
+        materials = restored.reference_electrode_assembly.layup.cathode.formulation.active_materials
+        self.assertEqual([m.made_charged for m in materials], [False, True])
+
+    def test_a_cell_an_older_engine_built_is_read_as_it_built_it(self):
+        """It took no notice of the flag, so its cell is an ordinary one, and stays so."""
+        self.layup.cathode.formulation.active_material_1 = ocd.CathodeMaterial.from_database("Li₂S")
+        self.recompute(self.layup.cathode.formulation)
+        self.use_foil(40, made_charged=False)
+        for electrode in (self.layup.cathode, self.layup.anode):
+            electrode.formulation.active_material_1._made_charged = True
+        with patch.object(ocd.CathodeFormulation, "_version_marker", lambda self: {}), \
+                patch.object(ocd.AnodeFormulation, "_version_marker", lambda self: {}):
+            payload = self.cell.serialize()
+        restored = ocd.PouchCell.deserialize(payload)
+        self.assertEqual(restored.built_state_of_charge, 0)
+        capacity = restored.reversible_capacity
+        self.assertEqual(capacity, self.cell.reversible_capacity)
+        assemblies = restored.n_electrode_assembly
+        restored.n_electrode_assembly = assemblies + 1
+        self.assertAlmostEqual(restored.reversible_capacity, capacity * (assemblies + 1) / assemblies)
+
+    def test_a_cell_gives_no_more_than_the_lithium_it_has(self):
+        """At a low cutoff, and with electrodes made only partly charged."""
+        silicon, graphite, li2s = (
+            cls.from_database(name) for cls, name in (
+                (ocd.AnodeMaterial, "Si (Vendor A)"),
+                (ocd.AnodeMaterial, "Synthetic Graphite"),
+                (ocd.CathodeMaterial, "Li₂S"),
+            )
+        )
+        # an anode that keeps more than the sulfur has left to send back
+        self.use_sulfur()
+        silicon.made_charged = True
+        self.set_blend(self.layup.anode, graphite, silicon, 0.01)
+        self.layup.np_ratio_control_mode = "fixed_cathode"
+        self.layup.np_ratio = 1
+        self.recompute(self.layup)
+        capacities = []
+        low, high = self.cell.maximum_operating_voltage_range
+        low = max(low, self.cell.minimum_operating_voltage + 0.05)
+        for share in (1, 0.5, 0.25, 0):
+            self.cell.maximum_operating_voltage = low + share * (high - low)
+            capacities.append((self.cell.irreversible_capacity, self.cell.reversible_capacity))
+        for in_or_out in zip(*capacities):
+            self.assertEqual(list(in_or_out), sorted(in_or_out, reverse=True))
+
+        # an anode made nearly full has no room for an NMC cathode's first charge
+        self.setUp()
+        full = ocd.AnodeMaterial.from_database("SiGr (Vendor A)")
+        full.made_charged = True
+        self.set_blend(self.layup.anode, full, graphite, 0.2)
+        self.assertEqual(self.cell.reference_electrode_assembly._capacity_curve[:, 0].max(), 0)
+
+        # a little Li2S is all the lithium there is, and a bare collector keeps none of it
+        self.setUp()
+        self.use_sulfur()
+        self.set_blend(self.layup.cathode, self.sulfur(), li2s, 0.9)
+        self.layup.anode = ocd.Anode(current_collector=deepcopy(self.layup.anode.current_collector))
+        self.recompute(self.layup)
+        self.cell.minimum_operating_voltage = self.cell.minimum_operating_voltage_range[0]
+        self.assertAlmostEqual(self.cell.reversible_capacity, self.cell.irreversible_capacity, places=3)
+
+    def test_a_full_anode_takes_the_whole_charge_at_any_cutoff(self):
+        """What it holds past its own cutoff leaves no less room for plating."""
+        graphite = ocd.AnodeMaterial.from_database("Synthetic Graphite")
+        graphite.made_charged = True
+        formulation = self.layup.anode.formulation
+        formulation.active_material_1 = graphite
+        self.recompute(formulation)
+        capacity = self.cell.irreversible_capacity
+        formulation.voltage_cutoff = 0.05
+        self.recompute(formulation)
+        self.assertAlmostEqual(self.cell.irreversible_capacity, capacity, places=3)
+
+    def test_a_measured_curve_starts_with_the_discharge(self):
+        self.use_sulfur()
+        self.use_foil(60)
+        q = np.linspace(0, 1, 11)
+        self.cell.experimental_capacity_curve = pd.DataFrame({
+            "Capacity (Ah)": np.concatenate((500 * q, 450 * q)),
+            "Voltage (V)": np.concatenate((3 - q, 2 + q)),
+            "Direction": ["discharge"] * 11 + ["charge"] * 11,
+        })
+        trace = self.cell.experimental_capacity_curve_trace
+        built = self.cell._capacity_as_built() / 3600
+        x = {d: trace.x[trace.customdata == d] for d in ("discharge", "charge")}
+        np.testing.assert_allclose(x["discharge"], built - 500 * q)
+        np.testing.assert_allclose(x["charge"], built - 500 + 450 * q)
+
+
 class TestFlexFrameCellElectrolyte(unittest.TestCase):
     """FlexFrameCell takes electrolyte= (None allowed), and catholyte= as its old name."""
 
