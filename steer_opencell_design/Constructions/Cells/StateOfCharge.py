@@ -170,7 +170,8 @@ def _position(cell, percent: float) -> Tuple[float, float, float]:
 
     A cell built discharged is followed up its first charge, from 0. One built charged
     is followed down its first discharge, to the capacity left at the minimum voltage. If
-    nothing brings the lithium for one, the cell stays where it was built.
+    that is above where it was built, as when nothing brings the lithium for a first
+    discharge, the cell stays where it was built.
     """
     curve, built = cell._capacity_curve, cell._capacity_as_built()
     if cell.built_state_of_charge:
