@@ -169,11 +169,13 @@ def _position(cell, percent: float) -> Tuple[float, float, float]:
     since the cell was built (A s, positive on charge) and the cell voltage there.
 
     A cell built discharged is followed up its first charge, from 0. One built charged
-    is followed down its first discharge, to the capacity left at the minimum voltage.
+    is followed down its first discharge, to the capacity left at the minimum voltage. If
+    nothing brings the lithium for one, the cell stays where it was built.
     """
     curve, built = cell._capacity_curve, cell._capacity_as_built()
     if cell.built_state_of_charge:
-        branch, empty, full = curve[curve[:, 2] == -1], cell._capacity_loss, built
+        empty = min(cell._capacity_loss, built)
+        branch, full = curve[curve[:, 2] == -1], built
     else:
         branch, empty, full = curve[curve[:, 2] == 1], built, cell._irreversible_capacity
     capacity = empty + (full - empty) * percent / 100

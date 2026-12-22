@@ -295,6 +295,17 @@ class TestStateOfCharge(unittest.TestCase):
         empty = cell.at_state_of_charge(0)
         self.assertLess(electrodes(empty)[1].coating_thickness, electrodes(cell)[1].coating_thickness)
 
+        # on graphite nothing brings the sulfur its lithium: there is no first discharge
+        layup = cell.reference_electrode_assembly.layup
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            layup.anode = deepcopy(electrodes(load("NMC811 Stacked Pouch Cell"))[1])
+            layup.propagate_changes()
+            stays = cell.at_state_of_charge(0)
+        self.assertEqual(cell.built_state_of_charge, 100)
+        self.assertEqual(stays.swelling_report["capacity"], cell.swelling_report["capacity"])
+        self.assertAlmostEqual(size(stays), size(cell))
+
     def test_an_unknown_material_keeps_its_size(self):
         cell = load("NMC811 Stacked Pouch Cell")
         cathode, anode = electrodes(cell)
