@@ -201,24 +201,21 @@ class _Cell(
 
     def _check_lithium_inventory(self) -> None:
         """Warn (``LithiumInventoryWarning``) when the electrodes bring no lithium or
-        sodium to cycle, or bring only part of it."""
+        sodium to cycle, or the cathode brings only part of its own."""
         layup = self._reference_electrode_assembly._layup
-        cathode, anode = layup._cathode._formulation, layup._anode._formulation
-        if layup.built_charged:
-            if anode is None or not anode.made_charged:
-                warnings.warn(
-                    f"{self.name}: neither electrode brings the lithium or sodium to "
-                    "cycle. The cathode is made charged, so the anode has to be too, as "
-                    "a lithium foil is.",
-                    LithiumInventoryWarning,
-                )
-        made = {m.made_charged for m, x in cathode._active_materials.items() if x > 0}
-        if len(made) == 2:
+        if layup._brings_no_lithium():
+            warnings.warn(
+                f"{self.name}: neither electrode brings the lithium or sodium to cycle. "
+                "The cathode is made charged, so the anode has to be too, as a lithium "
+                "foil is. The cell is shown as if it were.",
+                LithiumInventoryWarning,
+            )
+        elif len(layup._cathode._formulation._made_states()) == 2:
             state = "charged" if layup.built_charged else "discharged"
             warnings.warn(
                 f"{self.name}: the cathode blends materials made charged with materials "
-                f"made discharged. The cell is treated as built {state}, as most of the "
-                "cathode's capacity is.",
+                f"made discharged. The cell is taken to be built {state}, as most of its "
+                "cathode is.",
                 LithiumInventoryWarning,
             )
 
@@ -828,6 +825,8 @@ class _Cell(
                 if getattr(assembly, '_capacity_curve', None) is not None else None,
             'assembly_cathode_curve': assembly._cathode_capacity_curve.copy()
                 if getattr(assembly, '_cathode_capacity_curve', None) is not None else None,
+            'assembly_anode_curve': assembly._anode_capacity_curve.copy()
+                if getattr(assembly, '_anode_capacity_curve', None) is not None else None,
             # Cell curves & scalars
             'cell_curve': self._capacity_curve.copy()
                 if getattr(self, '_capacity_curve', None) is not None else None,
@@ -887,6 +886,8 @@ class _Cell(
             assembly._capacity_curve = s['assembly_curve']
         if s['assembly_cathode_curve'] is not None:
             assembly._cathode_capacity_curve = s['assembly_cathode_curve']
+        if s['assembly_anode_curve'] is not None:
+            assembly._anode_capacity_curve = s['assembly_anode_curve']
 
         if s['cell_curve'] is not None:
             self._capacity_curve = s['cell_curve']
@@ -1493,10 +1494,7 @@ class _Cell(
         one built charged where its cathode is as it was made. That is the end of its
         curve, or past it when the maximum voltage has been lowered."""
         assembly = self._reference_electrode_assembly
-        layup = assembly._layup
-        if not layup.built_charged:
-            return 0.0
-        areal = layup._made_areal_charge() + layup._half_cell_offsets[0]
+        areal = assembly._layup._areal_charge_as_built()
         return areal * assembly._interfacial_area * self._n_electrode_assembly
 
     @property

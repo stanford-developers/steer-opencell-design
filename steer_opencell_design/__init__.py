@@ -81,9 +81,11 @@ error, so a design can pass through such a state while it is edited).
 **Built-charged convention:** a cell is built discharged unless its cathode is made
 charged: ``made_charged = True`` on an active material marks one that goes in without
 the lithium or sodium it cycles (sulfur) or full of it (a metal foil anode). The
-electrodes of a cell built charged are paired where they were made, at their charged
-ends, rather than at zero capacity, and ``cell.built_state_of_charge`` is 100 %. A
-``LithiumInventoryWarning`` says when neither electrode brings the lithium.
+electrodes are paired where they were made: at zero capacity, or at the charge of the
+materials made charged, so that a cell built charged starts at the charged end of its
+curve and its ``cell.built_state_of_charge`` is 100 %. A ``LithiumInventoryWarning``
+says when neither electrode brings the lithium. Engines before 1.10.0 refuse to load
+such a cell.
 """
 
 __version__ = "1.9.0"
