@@ -668,8 +668,8 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
         """
         template = self._winding_template(**kwargs)
         profile, held = self._layup.get_stack_profile(), self._held_turns
-        if held is not None:
-            held = held[:2] if held[2] == profile.length else None
+        if held is not None:  # rebuilding a strip can round its length
+            held = held[:2] if abs(held[2] - profile.length) < 1e-9 else None
         self._winding = wind(profile, template, self._tape_spec(), held)
         self._spiral = self._winding.base_path()
         self._measure_winding()

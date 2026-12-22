@@ -426,12 +426,33 @@ class TestContainers(unittest.TestCase):
             previous = charged.swelling_report["pressure"]
         self.assertLess(previous, 8)
 
+        # a can as thick as the roll and a little wider: the end of the strip passes the
+        # bend as the slot moves, and the roll still fills the can both ways
+        tight = load("LFP Cylindrical Tabless Cell")
+        next(iter(electrodes(tight)[1].formulation.active_materials)).expansion_coefficient = 26
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tight.reference_electrode_assembly = FlatWoundJellyRoll.from_round_jelly_roll(
+                tight.reference_electrode_assembly
+            )
+        tight.encapsulation.internal_width += 0.3
+        pressures = []
+        for soc in (30, 50, 100):
+            charged = tight.at_state_of_charge(soc)
+            now, can = charged.reference_electrode_assembly, tight.encapsulation
+            self.assertAlmostEqual(now.thickness, can.internal_length, places=3)
+            self.assertLess(now.width, can.internal_width + 1e-4)
+            self.assertGreater(now.width, can.internal_width - 0.05)
+            pressures.append(charged.swelling_report["pressure"])
+        np.testing.assert_allclose(pressures, (0.063, 0.671, 2.199), atol=0.005)
+
         # with room for a higher slot, no pressure at all: that makes it less wide
         cell.encapsulation.internal_length += 2
         free = cell.at_state_of_charge(100)
         self.assertEqual(free.swelling_report["pressure"], 0)
         self.assertGreater(free.reference_electrode_assembly._pressed_height, 8e-4)
         self.assertLess(free.reference_electrode_assembly.width, roll.width + 1e-4)
+        self.assertGreater(free.reference_electrode_assembly.width, roll.width - 0.05)  # no further
 
     def test_a_round_roll_in_numbers(self):
         """The LG M50 with the test's coefficients and the default stiffnesses. An
@@ -478,6 +499,18 @@ class TestContainers(unittest.TestCase):
         bare = sulfur_foil(0, ("LFP Cylindrical Tabless Cell",)).at_state_of_charge(20)
         self.assertEqual(bare.swelling_report["plated_thickness"], 0)
         self.assertTrue(bare.reference_electrode_assembly.plot_spiral().data)
+
+    def test_a_copy_keeps_its_winding(self):
+        """Also where rebuilding its strip rounds the length: every point stays at the
+        angle it was wound to."""
+        cell = load("LFP Flat Wound Prismatic Cell")
+        roll = cell.reference_electrode_assembly
+        roll.layup.length = 3150.0
+        roll.layup.propagate_changes()
+        roll._ensure_winding()
+        charged = cell.at_state_of_charge(60).reference_electrode_assembly
+        self.assertNotEqual(charged._winding.profile.length, roll._winding.profile.length)
+        np.testing.assert_allclose(charged._winding.s, roll._winding.s, rtol=0, atol=1e-9)
 
     def test_a_loose_roll_is_drawn_as_large_as_it_was(self):
         """Its anode has turns of its own, which lose more than the others."""

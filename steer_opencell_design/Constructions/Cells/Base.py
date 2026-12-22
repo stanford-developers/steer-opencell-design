@@ -1561,7 +1561,8 @@ class _Cell(
         - ``pressure``: the highest between the layers (MPa), and ``can_pressure``: on
           the can
         - ``pore_volume_change``: of the assembly (%)
-        - ``fits``: False when it would take more than 100 MPa to fit the can
+        - ``fits``: False when it fills its can and its layers would have to take more
+          than 100 MPa
         - ``unknown_materials``: active materials without an expansion coefficient,
           which kept their size
         """

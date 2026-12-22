@@ -67,7 +67,7 @@ its size, and a warning names it.
 !!! note "Use what the electrode does, not only the crystal"
     A graphite coating grows by what its crystals do. Others do not: the crystals of
     nickel-rich NMC and NCA shrink by about 5 % on charge, yet their coatings end it
-    between 0.4 % thicker and 2.6 % thinner than they started. And a coating with much
+    between 0.6 % thicker and 2.6 % thinner than they started. And a coating with much
     silicon opens new pores: with 15 % of it, and almost no load, it grew twice as much as
     its crystals. Where a dilatometer has measured the coating, use the coefficient that
     gives its result: the change in thickness, over the share of the coating that is active
@@ -126,7 +126,7 @@ with the gap it starts with:
 | `turn_gap` | µm | space between the turns of a roll that came loose |
 | `pressure`, `can_pressure` | MPa | the highest between the layers, and on the can |
 | `pore_volume_change` | % | of the whole assembly |
-| `fits` | | `False` when fitting would take more than 100 MPa |
+| `fits` | | `False` when it fills its can and its layers would have to take more than 100 MPa |
 | `unknown_materials` | | active materials without a coefficient |
 
 ## Limits
@@ -138,7 +138,7 @@ with the gap it starts with:
   times, with the electrode, the liquid and above all the loads it has already seen: an
   electrode that has been pressed ten times is far stiffer.
 - A flat roll that fills its can exactly depends on where its tabs lie: its pressure can
-  jump by about 1 MPa where one passes the bend as the slot moves.
+  jump by 1 to 2 MPa where one passes the bend as the slot moves.
 - The two outer faces of a stack's outermost anodes are resized like the others, though
   they face no cathode.
 - Swelling that stays after the first cycle, bulging of the can, and pressure applied to

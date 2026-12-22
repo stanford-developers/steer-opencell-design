@@ -417,38 +417,33 @@ def _restrain_flat_roll(roll, room) -> Tuple[float, bool]:
         roll._calculate_roll(_objective_mode=True)
         return roll._thickness - room[0], roll._width - room[1]
 
-    # The slot keeps its circumference, so for each µm it closes the roll is that much
-    # thinner and pi / 2 - 1 of it wider.
-    thick, wide = over(roll._pressed_height)
-    for _ in range(20):  # a few do
-        if thick > FIT_TOLERANCE and roll._pressed_height > CLOSED_SLOT:
-            thick, wide = over(roll._pressed_height - thick)
-        elif wide > FIT_TOLERANCE and thick < -FIT_TOLERANCE:
-            thick, wide = over(roll._pressed_height + min(-thick, wide / (np.pi / 2 - 1)))
-        else:
-            break
-    if max(thick, wide) <= FIT_TOLERANCE:
-        return 0.0, True
-
     layers = _Layers(roll._layup)
 
-    def excess(pressure: float) -> float:
-        """How much too large (m) the roll is at a pressure, with its slot where it does
-        best: closed, or as much too thick as too wide."""
+    def lacking(pressure: float) -> float:
+        """The room (m) the roll lacks at a pressure (negative: has to spare), with its
+        slot as high as the can's thickness allows: the higher, the less wide it is."""
         layers.compress(pressure)
-        for _ in range(20):
-            slot = roll._pressed_height
+        slot = roll._pressed_height
+        for _ in range(20):  # a few do: a slot adds its height to the roll's thickness
             thick, wide = over(slot)
-            best = max(slot - (thick - wide) / (np.pi / 2), CLOSED_SLOT)
-            if abs(best - slot) < FIT_TOLERANCE:
+            slot = roll._pressed_height - thick
+            if abs(max(slot, CLOSED_SLOT) - roll._pressed_height) < FIT_TOLERANCE:
                 break
-            roll._pressed_height = best
-        return max(thick, wide)
+        return max(wide, CLOSED_SLOT - slot)
 
-    if excess(MAX_PRESSURE) > 0:
+    built = roll._pressed_height
+    thick, wide = over(built)
+    if max(thick, wide) <= FIT_TOLERANCE:
+        return 0.0, True
+    if lacking(0.0) <= FIT_TOLERANCE:
+        if thick < 0 and over(roll._pressed_height)[1] < 0:  # opened further than it had to
+            over(brentq(lambda slot: over(slot)[1], built, roll._pressed_height, xtol=FIT_TOLERANCE))
+        return 0.0, True
+    if lacking(MAX_PRESSURE) > 0:
         return MAX_PRESSURE, False
-    pressure = brentq(excess, 0.0, MAX_PRESSURE, xtol=1e3)
-    excess(pressure)
+    # to 1 kPa, and on the side that fits: where a tab passes the bend there is a step
+    pressure = min(brentq(lacking, 0.0, MAX_PRESSURE, xtol=1e3) + 1e3, MAX_PRESSURE)
+    lacking(pressure)
     return pressure, True
 
 
