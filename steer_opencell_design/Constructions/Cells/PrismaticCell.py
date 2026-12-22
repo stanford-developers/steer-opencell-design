@@ -84,11 +84,24 @@ class PrismaticCell(_Cell):
     def _calculate_all_properties(self) -> None:
         """Calculate all cell properties and position encapsulation."""
         self._sync_connector_orientation()
+        self._calculate_geometry()
+        super()._calculate_all_properties()
+
+    def _calculate_geometry(self) -> None:
         self._make_assemblies()
         self._position_assemblies()
         self._clip_tabs()
         self._calculate_encapsulation_properties()
-        super()._calculate_all_properties()
+
+    def _assembly_room(self) -> Tuple[float, float]:
+        """The can's inner length over the number of assemblies and its inner width, or
+        an assembly's own thickness and width where they are already larger."""
+        encapsulation = self._encapsulation
+        width, thickness, _ = encapsulation._get_assembly_dimensions(self._reference_electrode_assembly)
+        return (
+            max(encapsulation.internal_length / self._n_electrode_assembly, thickness) * MM_TO_M,
+            max(encapsulation.internal_width, width) * MM_TO_M,
+        )
 
     def _calculate_encapsulation_properties(self) -> None:
         """Calculate and update all encapsulation-related properties.

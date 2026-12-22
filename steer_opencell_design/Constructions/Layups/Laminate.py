@@ -32,6 +32,10 @@ from steer_opencell_design.Constructions.Layups.Base import (
 class Laminate(_Layup):
     """Two-separator electrode layup for wound cells. A Laminate sandwiches the cathode and anode between a top and bottom separator, forming the repeating unit that is wound into a jelly roll."""
 
+    # Empty space (m) wound in with every turn: set on the copy
+    # ``_Cell.at_state_of_charge`` makes when the layers shrink and the roll does not
+    _turn_gap = 0.0
+
     def __init__(
         self,
         cathode: Cathode,
@@ -105,6 +109,9 @@ class Laminate(_Layup):
         A tab-welded collector's weld tabs are a layer of their own against the
         foil on the weld side: they sit in the skip-coat gaps, so they rest on
         the foil and whatever lies over them rests on the tabs.
+
+        The gap between the turns of a loose roll (``_turn_gap``) is the last
+        layer, over the anode's coating: it is wound but not drawn.
         """
         specs = [
             ("cathode_b_side_coating", self._cathode.get_b_side_center_line(), self._cathode._coating_thickness),
@@ -130,6 +137,8 @@ class Laminate(_Layup):
                     collector._weld_tab._thickness,
                 ),
             )
+        if self._turn_gap > 0:
+            specs.append(("turn_gap", self._anode.get_a_side_center_line(), self._turn_gap))
         return specs
 
     def get_stack_profile(self) -> StackProfile:

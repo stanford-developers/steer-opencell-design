@@ -47,6 +47,7 @@ from steer_opencell_design.Utils.Constants import (
     COLOR_GUIDE_MAX_VOLTAGE,
     COLOR_GUIDE_MIN_VOLTAGE,
     COLOR_GUIDE_REVERSIBLE,
+    COLOR_GUIDE_STATE_OF_CHARGE,
 )
 from steer_core.Utils import round_dict_recursive
 from steer_opencell_design.Utils.Outline import outline_mesh
@@ -84,6 +85,15 @@ class IonicPathwayWarning(UserWarning):
 
     A warning, not an error, so a design can pass through such a state while it is
     edited; make it strict with ``warnings.simplefilter("error", IonicPathwayWarning)``.
+    """
+
+
+class LithiumInventoryWarning(UserWarning):
+    """The electrodes are built without the lithium or sodium the cell cycles, or with
+    only part of it (see ``_Cell.built_state_of_charge``).
+
+    A warning for the same reason as ``IonicPathwayWarning``: a design passes through
+    this state between swapping its cathode for sulfur and its anode for a foil.
     """
 
 
@@ -167,12 +177,21 @@ class _Cell(
         self.operating_voltage_window = operating_voltage_window
         self.name = name
     
+    def _calculate_geometry(self) -> None:
+        """Make and place the assemblies, and fit the encapsulation to them."""
+
+    def _assembly_room(self) -> Optional[Tuple[float, ...]]:
+        """The size (m) a rigid container lets each assembly grow to, or None where the
+        container follows its assembly (a pouch, a flex-frame)."""
+        return None
+
     @abstractmethod
     def _calculate_all_properties(self) -> None:
         """Calculate all cell properties (bulk, electrochemical, and capacity ranges)."""
         self._calculate_bulk_properties()
         self._calculate_electrochemical_properties()
         self._check_ionic_pathway()
+        self._check_lithium_inventory()
 
     def _check_ionic_pathway(self) -> None:
         """Warn (``IonicPathwayWarning``) when a layer has nothing to conduct ions through it."""
@@ -187,6 +206,26 @@ class _Cell(
                 "Add a solid electrolyte (solid_electrolytes in its formulation, or a "
                 f"SolidElectrolyteSeparator), or {remedy}.",
                 IonicPathwayWarning,
+            )
+
+    def _check_lithium_inventory(self) -> None:
+        """Warn (``LithiumInventoryWarning``) when the electrodes bring no lithium or
+        sodium to cycle, or the cathode brings only part of its own."""
+        layup = self._reference_electrode_assembly._layup
+        if layup._brings_no_lithium():
+            warnings.warn(
+                f"{self.name}: neither electrode brings the lithium or sodium to cycle. "
+                "The cathode is made charged, so the anode has to be too, as a lithium "
+                "foil is. The cell is shown as if it were.",
+                LithiumInventoryWarning,
+            )
+        elif len(layup._cathode._formulation._made_states()) == 2:
+            state = "charged" if layup.built_charged else "discharged"
+            warnings.warn(
+                f"{self.name}: the cathode blends materials made charged with materials "
+                f"made discharged. The cell is taken to be built {state}, as most of its "
+                "cathode is.",
+                LithiumInventoryWarning,
             )
 
     def _clip_tabs(self) -> None:
@@ -795,6 +834,8 @@ class _Cell(
                 if getattr(assembly, '_capacity_curve', None) is not None else None,
             'assembly_cathode_curve': assembly._cathode_capacity_curve.copy()
                 if getattr(assembly, '_cathode_capacity_curve', None) is not None else None,
+            'assembly_anode_curve': assembly._anode_capacity_curve.copy()
+                if getattr(assembly, '_anode_capacity_curve', None) is not None else None,
             # Cell curves & scalars
             'cell_curve': self._capacity_curve.copy()
                 if getattr(self, '_capacity_curve', None) is not None else None,
@@ -854,6 +895,8 @@ class _Cell(
             assembly._capacity_curve = s['assembly_curve']
         if s['assembly_cathode_curve'] is not None:
             assembly._cathode_capacity_curve = s['assembly_cathode_curve']
+        if s['assembly_anode_curve'] is not None:
+            assembly._anode_capacity_curve = s['assembly_anode_curve']
 
         if s['cell_curve'] is not None:
             self._capacity_curve = s['cell_curve']
@@ -974,6 +1017,8 @@ class _Cell(
                     self.minimum_voltage_guide_trace,
                     self.maximum_voltage_guide_trace,
                 ])
+
+            traces.append(self.state_of_charge_guide_trace)  # None for a cell as built
 
         traces.append(self.experimental_capacity_curve_trace)  # None without a curve
         # Filter out None traces (e.g. anode-free has no anode curve trace)
@@ -1447,10 +1492,83 @@ class _Cell(
 
         The first discharge over the first charge: :attr:`reversible_capacity`
         over :attr:`irreversible_capacity`, so it moves with the operating
-        voltage window. None when there is no first charge to divide by.
+        voltage window. None when there is no first charge to divide by, as in
+        a cell built charged, which discharges first.
         """
         rev, irr = self._reversible_capacity, self._irreversible_capacity
-        return rev / irr * FRACTION_TO_PERCENT if irr > 0 else None
+        if irr <= 0 or self.built_state_of_charge:
+            return None
+        return rev / irr * FRACTION_TO_PERCENT
+
+    def _capacity_as_built(self) -> float:
+        """Where the cell stands on its capacity axis (A s) as it is built: at 0, or in
+        one built charged where its cathode is as it was made. That is the end of its
+        curve, or past it when the maximum voltage has been lowered."""
+        assembly = self._reference_electrode_assembly
+        areal = assembly._layup._areal_charge_as_built()
+        return areal * assembly._interfacial_area * self._n_electrode_assembly
+
+    @property
+    def built_state_of_charge(self) -> float:
+        """State of charge the cell is built at, in %.
+
+        0 for a cell built discharged, whose cathode brings the lithium or sodium
+        (NMC, LFP, Li₂S), and 100 for one built charged, whose anode does (sulfur
+        with a lithium foil). The cathode's active materials decide it, through
+        their ``made_charged``.
+        """
+        return 100.0 if self._reference_electrode_assembly._layup.built_charged else 0.0
+
+    @property
+    def state_of_charge(self) -> float:
+        """State of charge in % the cell's dimensions are at: as built, unless this is a
+        copy made by :meth:`at_state_of_charge`."""
+        return getattr(self, "_state_of_charge", self.built_state_of_charge)
+
+    def at_state_of_charge(self, percent: float) -> "_Cell":
+        """A copy of the cell with the size it has at a state of charge.
+
+        The electrodes swell or shrink by their active materials' expansion
+        coefficients (or plate metal, when anode-free) and the assembly takes that up in
+        its container; see :mod:`StateOfCharge`. 0 % is the start of the first charge
+        and 100 % its end, at the maximum operating voltage; for a cell built charged,
+        100 % is the start of the first discharge and 0 % its end, at the minimum one.
+
+        The cell itself never changes: its parameters are those it is built with. Edit
+        it, then ask for a state of charge again. The copy is for looking at: every
+        view works on it, but an edit would treat its size as built.
+
+        Parameters
+        ----------
+        percent : float
+            State of charge in %, from 0 to 100.
+        """
+        from steer_opencell_design.Constructions.Cells.StateOfCharge import at_state_of_charge
+
+        return at_state_of_charge(self, percent)
+
+    @property
+    def swelling_report(self) -> Dict[str, Any]:
+        """How a copy made by :meth:`at_state_of_charge` took up its change of size.
+        For a cell as built, where it stands before any.
+
+        - ``state_of_charge`` (%), ``capacity`` (Ah, its place on the capacity curve)
+          and ``voltage`` (V)
+        - ``plated_thickness``: metal on each face of an anode-free anode (µm), or None
+        - ``gap``: what is left between the assemblies and a rigid can (mm; on the
+          radius of a round roll), or None in a pouch or a flex-frame
+        - ``turn_gap``: space between the turns of a round roll that came loose (µm)
+        - ``pressure``: the highest between the layers (MPa), and ``can_pressure``: on
+          the can
+        - ``pore_volume_change``: of the assembly (%)
+        - ``fits``: False when it fills its can and its layers would have to take more
+          than 100 MPa
+        - ``unknown_materials``: active materials without an expansion coefficient,
+          which kept their size
+        """
+        from steer_opencell_design.Constructions.Cells.StateOfCharge import report
+
+        return getattr(self, "_swelling_report", None) or report(self, self.state_of_charge)
 
     @property
     def capacity_loss_range(self) -> Tuple[float, float]:
@@ -1604,15 +1722,23 @@ class _Cell(
 
         Capacity counts up from 0 in each direction, so the discharge is drawn
         back from the top of charge: the measured one, or the model's when the
-        curve has no charge.
+        curve has no charge. A cell built charged discharges first: its discharge is
+        drawn back from where the model starts, and its charge up from where that ends.
         """
         curve = getattr(self, "_experimental_capacity_curve", None)
         if curve is None:
             return None
         charge = curve[:, 2] == 1
-        top = curve[charge, 0].max() if charge.any() else self._irreversible_capacity
+        bottom, top = 0.0, self._irreversible_capacity
+        if self.built_state_of_charge:
+            top = self._capacity_as_built()
+            bottom = self._capacity_loss
+            if not charge.all():
+                bottom = top - curve[~charge, 0].max()
+        elif charge.any():
+            top = curve[charge, 0].max()
         return go.Scatter(
-            x=np.where(charge, curve[:, 0], top - curve[:, 0]) * S_TO_H,
+            x=np.where(charge, bottom + curve[:, 0], top - curve[:, 0]) * S_TO_H,
             y=curve[:, 1],
             mode="markers",
             name="Experimental",
@@ -1648,6 +1774,19 @@ class _Cell(
             self.capacity_loss,
             f"Capacity Loss: {self.capacity_loss:.2f} Ah",
             COLOR_GUIDE_CAPACITY_LOSS,
+        )
+
+    @property
+    def state_of_charge_guide_trace(self) -> Optional[go.Scatter]:
+        """Vertical line marking the state of charge of a copy made by
+        :meth:`at_state_of_charge`; None for a cell as built."""
+        report = getattr(self, "_swelling_report", None)
+        if report is None:
+            return None
+        return self._create_vertical_guide_trace(
+            report["capacity"],
+            f"State of Charge: {report['state_of_charge']:.0f} % ({report['voltage']:.2f} V)",
+            COLOR_GUIDE_STATE_OF_CHARGE,
         )
 
     @property

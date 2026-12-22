@@ -77,12 +77,19 @@ class CylindricalCell(_Cell):
 
     def _calculate_all_properties(self) -> None:
         """Calculate all cell properties and position encapsulation."""
+        self._calculate_geometry()
+        super()._calculate_all_properties()
+        self._validate_assembly_encapsulation_fit(self._reference_electrode_assembly, self._encapsulation)
+
+    def _calculate_geometry(self) -> None:
         self._make_assemblies()
         self._position_assemblies()
-        super()._calculate_all_properties()
         self._position_encapsulation()
-        self._validate_assembly_encapsulation_fit(self._reference_electrode_assembly, self._encapsulation)
-        
+
+    def _assembly_room(self) -> Tuple[float]:
+        """The can's inner radius, or the roll's own where that is already larger."""
+        return (max(self._encapsulation._canister._inner_radius, self._reference_electrode_assembly._radius),)
+
     def _position_encapsulation(self) -> None:
         """Align encapsulation vertically to match jelly roll mid-point."""
         jelly_roll_mid_y_point = self._reference_electrode_assembly._mid_y_point

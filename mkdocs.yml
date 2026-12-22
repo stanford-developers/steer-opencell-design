@@ -84,6 +84,7 @@ nav:
       - Change Propagation: concepts/propagation.md
       - Units Convention: concepts/units.md
       - Solid-State Cells: concepts/solid-state.md
+      - State of Charge: concepts/state-of-charge.md
   - API Reference:
       - api/index.md
       - Materials:

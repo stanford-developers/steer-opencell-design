@@ -83,6 +83,9 @@ COLOR_GUIDE_MIN_VOLTAGE = "#1f77b4"
 COLOR_GUIDE_MAX_VOLTAGE = "#ff7f0e"
 """Guide line: maximum operating voltage."""
 
+COLOR_GUIDE_STATE_OF_CHARGE = "#17becf"
+"""Guide line: the state of charge a cell's dimensions are shown at."""
+
 COLOR_ANODE_FREE = "#C0C0C0"
 """Curve color for anode-free electrodes (no formulation color available)."""
 

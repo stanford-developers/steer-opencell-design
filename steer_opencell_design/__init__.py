@@ -77,9 +77,23 @@ without liquid takes ``electrolyte=None``.
 ``cell.ionic_pathway`` says what conducts ions through each layer, and an
 ``IonicPathwayWarning`` names any layer with nothing to (a warning, not an
 error, so a design can pass through such a state while it is edited).
+
+**Built-charged convention:** a cell is built discharged unless its cathode is made
+charged: ``made_charged = True`` on an active material marks one that goes in without
+the lithium or sodium it cycles (sulfur) or full of it (a metal foil anode). The
+electrodes are paired where they were made: at zero capacity, or at the charge of the
+materials made charged, so that a cell built charged starts at the charged end of its
+curve and its ``cell.built_state_of_charge`` is 100 %. A ``LithiumInventoryWarning``
+says when neither electrode brings the lithium. Engines before 1.10.0 refuse to load
+such a cell.
+
+**State of charge:** a design's parameters are the cell as built.
+``cell.at_state_of_charge(percent)`` returns a copy with the size the cell has at a state
+of charge, from its active materials' ``expansion_coefficient`` and the room its
+container leaves, and never changes the cell itself.
 """
 
-__version__ = "1.9.0"
+__version__ = "1.10.0"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.
@@ -130,7 +144,7 @@ from .Constructions.Cells.CylindricalCell import CylindricalCell
 from .Constructions.Cells.PrismaticCell import PrismaticCell
 from .Constructions.Cells.PouchCell import PouchCell
 from .Constructions.Cells.FlexFrameCell import FlexFrameCell
-from .Constructions.Cells.Base import IonicPathwayWarning
+from .Constructions.Cells.Base import IonicPathwayWarning, LithiumInventoryWarning
 
 
 

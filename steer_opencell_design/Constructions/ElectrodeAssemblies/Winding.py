@@ -130,6 +130,20 @@ class WindingTemplate:
     def perimeter(self) -> float:
         return TWO_PI * self.radius + 2.0 * self.straight
 
+    def turns(self, n: int) -> np.ndarray:
+        """Turns wound at each of the first ``n`` samples: a sample's share of the
+        perimeter, so two templates of one mandrel agree whatever their resolution."""
+        p = self.points_per_turn
+        if self.kind == "round":
+            share = np.arange(p) / p
+        else:
+            curve = PI * self.radius * (np.arange(self.n_curve) + 0.5) / self.n_curve
+            side = self.straight * (np.arange(self.n_straight) + 0.5) / max(self.n_straight, 1)
+            half = np.concatenate((curve, PI * self.radius + side))
+            share = np.concatenate((half, self.perimeter / 2 + half)) / self.perimeter
+        index = np.arange(n)
+        return index // p + share[index % p]
+
 
 def round_template(radius: float, points_per_turn: int = ROUND_POINTS_PER_TURN) -> WindingTemplate:
     """A round mandrel's template: clockwise from the top (θ = π/2)."""
@@ -491,9 +505,12 @@ def _drape_window(
 def _wind_taut(
     tpl_x, tpl_z, tpl_nx, tpl_nz, is_round, radius, half, straight, n_c, n_s,
     edges, thick, cum, present, layer_t, n_strip,
-    s_strip, s_stop, n_after_strip, arc_reference, max_n,
+    s_strip, s_stop, n_after_strip, arc_reference, max_n, s_held,
 ):
     """Wind the strip turn on turn; see the module docstring.
+
+    ``s_held`` (empty to wind normally) gives every sample's strip position, instead
+    of advancing it by the arc just laid.
 
     Each turn's bottom face is the taut chain over the turn beneath it; within
     the strip each layer drapes over the layers below it (:func:`_drape_window`,
@@ -623,6 +640,8 @@ def _wind_taut(
             dx = (tpl_x[ji] + (a[i] + mid) * tpl_nx[ji]) - (tpl_x[jp] + (a[i - 1] + mid) * tpl_nx[jp])
             dz = (tpl_z[ji] + (a[i] + mid) * tpl_nz[ji]) - (tpl_z[jp] + (a[i - 1] + mid) * tpl_nz[jp])
             ds = np.sqrt(dx * dx + dz * dz)
+            if s_held.shape[0] > 0:
+                ds = s_held[i] - s[i - 1]
             if ds < 1e-15:
                 ds = 1e-15
             s[i] = s[i - 1] + ds
@@ -1092,8 +1111,14 @@ def wind(
     profile: StackProfile,
     template: WindingTemplate,
     tape: Optional[TapeSpec] = None,
+    held: Optional[Tuple[np.ndarray, np.ndarray]] = None,
 ) -> WindingResult:
-    """Wind ``profile`` (and an optional ``tape``) onto ``template``."""
+    """Wind ``profile`` (and an optional ``tape``) onto ``template``.
+
+    ``held`` is an earlier winding's ``(turns, s)``: a roll whose layers swell in place
+    keeps every point of the strip at the angle it was wound to, where winding the
+    thicker strip afresh would end it part of a turn earlier.
+    """
     strip_length = float(profile.length)
     edges = profile.edges.astype(np.float64)
     thick = profile.thickness.astype(np.float64)
@@ -1129,14 +1154,23 @@ def wind(
         max_n = _max_samples(template, edges[:-1], thick[:-1], n_after)
     else:
         max_n = _max_samples(template, edges, thick, 0)
+    s_held = np.empty(0)
+    if held is not None:
+        turns, places = held
+        # one turn more than was wound, so a finer template's last samples exist too
+        places = np.append(places, 2 * places[-1] - np.interp(turns[-1] - 1, turns, places))
+        turns = np.append(turns, turns[-1] + 1)
+        max_n = int(turns[-1] * template.points_per_turn)
     is_round = template.kind == "round"
     for _ in range(6):
+        if held is not None:
+            s_held = np.interp(template.turns(max_n), turns, places)
         out = _wind_taut(
             template.x, template.z, template.nx, template.nz,
             is_round, float(template.radius), float(template.straight) / 2.0,
             float(template.straight), int(template.n_curve), int(template.n_straight),
             edges, thick, cum, present, layer_t, n_strip,
-            strip_length, s_stop, n_after, ARC_REFERENCE, max_n,
+            strip_length, s_stop, n_after, ARC_REFERENCE, max_n, s_held,
         )
         (a, s, tc, H, iv, inwin, off, edge_bot, edge_f, corner_f, corner_h,
          i_strip, n, overflow) = out
@@ -1220,6 +1254,8 @@ def component_paths(
     outlines: Dict[str, np.ndarray] = {}
     kind = result.template.kind
     for c, name in enumerate(result.profile.names):
+        if name == "turn_gap":  # empty space between the turns of a loose roll
+            continue
         path, normals = result.layer_path(name)
         paths[name] = path
         outlines[name] = extrude_path(
