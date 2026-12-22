@@ -399,8 +399,9 @@ class _Layup(
         shift = min(cathode_made - anode_made, end)
         anode_curve = anode_curve + [shift, 0, 0]
         curve = self._compute_areal_full_cell_curve(cathode_curve, anode_curve)[1]
-        # an anode that keeps more than it was sent gives nothing back
-        curve[:, 0] = np.minimum(curve[:, 0], curve[curve[:, 2] == 1, 0].max())
+        # an anode with no room left takes nothing, and one that keeps more than it was
+        # sent gives nothing back
+        curve[:, 0] = np.minimum(curve[:, 0], curve[curve[:, 2] == 1, 0][-1])
         start = curve[:, 0].min()
         curve[:, 0] -= start
         return curve, anode_curve, start

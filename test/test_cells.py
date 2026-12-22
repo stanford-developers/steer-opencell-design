@@ -5381,6 +5381,13 @@ class TestBuiltCharged(unittest.TestCase):
         for in_or_out in zip(*capacities):
             self.assertEqual(list(in_or_out), sorted(in_or_out, reverse=True))
 
+        # an anode made nearly full has no room for an NMC cathode's first charge
+        self.setUp()
+        full = ocd.AnodeMaterial.from_database("SiGr (Vendor A)")
+        full.made_charged = True
+        self.set_blend(self.layup.anode, full, graphite, 0.2)
+        self.assertEqual(self.cell.reference_electrode_assembly._capacity_curve[:, 0].max(), 0)
+
         # a little Li2S is all the lithium there is, and a bare collector keeps none of it
         self.setUp()
         self.use_sulfur()
