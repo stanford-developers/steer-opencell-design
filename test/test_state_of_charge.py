@@ -191,7 +191,7 @@ class TestStateOfCharge(unittest.TestCase):
         self.assertAlmostEqual(charged.coating_thickness - anode.coating_thickness, expected, places=2)
 
     def test_plating_follows_faraday(self):
-        """4.85 µm of lithium per mAh/cm², 8.86 µm of sodium, on top of an interlayer."""
+        """4.85 µm of lithium per mAh/cm², 8.86 µm of sodium, on the foil."""
         cell = load("NMC811 Anode-Free LLZO Pouch Cell")
         assembly = cell.reference_electrode_assembly
         areal = cell.irreversible_capacity * 1e3 / assembly.interfacial_area  # mAh/cm²
@@ -206,16 +206,34 @@ class TestStateOfCharge(unittest.TestCase):
         sodium = cell.at_state_of_charge(100).swelling_report
         self.assertAlmostEqual(sodium["plated_thickness"] / areal, 8.861, places=2)
 
+    def test_metal_grows_under_an_interlayer(self):
+        """Between it and the foil, as it does under a silver-carbon coating."""
         cell = load("NMC811 Anode-Free Sulfide Pouch Cell")
-        anode = cell.reference_electrode_assembly.layup.anode
-        anode.interlayer.porosity = 30
-        anode.propagate_changes()
+        built = electrodes(cell)[1]
         charged = cell.at_state_of_charge(100)
-        plated = charged.swelling_report["plated_thickness"]
-        layer = charged.reference_electrode_assembly.layup.anode.interlayer
-        self.assertAlmostEqual(layer.thickness, anode.interlayer.thickness + plated)
-        self.assertAlmostEqual(layer._thickness * layer._porosity, anode.interlayer._thickness * 0.3)
+        anode, plated = electrodes(charged)[1], charged.swelling_report["plated_thickness"]
+        self.assertGreater(plated, 20)
+        for name in ("thickness", "porosity", "color"):
+            self.assertEqual(getattr(anode.interlayer, name), getattr(built.interlayer, name))
+        self.assertAlmostEqual((anode._thickness - built._thickness) * 1e6, 2 * plated)
         self.assertEqual(charged.mass, cell.mass)  # the lithium came from the cathode
+
+        figure = anode.plot_cross_section(set_z_zero=True)
+        spans = [(trace.name, min(trace.y), max(trace.y)) for trace in figure.data]
+        foil = anode.current_collector.thickness / 2
+        coating = anode.interlayer.thickness
+        for name, low, high in (
+            ("Plated Lithium", foil, foil + plated),
+            ("Plated Lithium", -foil - plated, -foil),
+            ("A Side Coated Area", foil + plated, foil + plated + coating),
+            ("B Side Coated Area", -foil - plated - coating, -foil - plated),
+        ):
+            near = [np.allclose((low, high), span[1:]) for span in spans if span[0] == name]
+            self.assertIn(True, near, name)
+        listed = [trace.name for trace in figure.data if trace.showlegend is not False]
+        self.assertEqual(listed.count("Plated Lithium"), 1)
+        side = charged.reference_electrode_assembly.plot_side_view()
+        self.assertIn("Plated Lithium", [trace.name for trace in side.data])
 
     def test_a_cell_built_charged(self):
         """Discharging sulfur on a foil uses up the foil and swells the sulfur."""
@@ -325,6 +343,98 @@ class TestStateOfCharge(unittest.TestCase):
         (line,) = [t for t in charged.plot_capacity_curve().data if t.name not in names]
         self.assertRegex(line.name, r"^State of Charge: 50 % \(3\.\d\d V\)$")
         np.testing.assert_allclose(line.x, cell.irreversible_capacity / 2)
+
+
+class TestInterfaces(unittest.TestCase):
+    """A coating changes, and metal plates, only where it faces the other electrode."""
+
+    def test_a_stack_ends_in_faces_that_stay_as_built(self):
+        for name in (
+            "NMC811 Anode-Free Sulfide Pouch Cell",  # a punched stack, its anodes coated
+            "NMC811 Anode-Free LLZO Pouch Cell",  # and bare
+            "NMC811 Stacked Pouch Cell",  # a Z-fold
+            "LFP Stacked Prismatic Cell",  # and one in a can
+        ):
+            with self.subTest(cell=name):
+                cell = load(name)
+                built = cell.reference_electrode_assembly
+                stack = cell.at_state_of_charge(100).reference_electrode_assembly
+                was, now = built._layup._anode, stack._layup._anode
+                self.assertGreater(sum(now._side_layers("a")), was._coating_thickness + 1e-6)
+                bottom, *inner, top = stack._anodes
+                for end, outside, inside in ((bottom, "b", "a"), (top, "a", "b")):
+                    self.assertEqual(end._side_layers(outside), (0.0, was._coating_thickness))
+                    self.assertEqual(end._side_layers(inside), now._side_layers(inside))
+                    self.assertAlmostEqual(end._pore_volume, was._pore_volume)
+                for anode in inner:
+                    self.assertEqual(anode._side_layers("a"), anode._side_layers("b"))
+                # so it grows by as many faces of each electrode as there are interfaces
+                thicker = sum(
+                    getattr(stack._layup, e)._thickness - getattr(built._layup, e)._thickness
+                    for e in ("_cathode", "_anode")
+                )
+                grown = stack._thickness - built._thickness
+                self.assertAlmostEqual(grown, len(built._cathodes) * thicker, places=12)
+                # and each layer still lies on the one below
+                face = None
+                for layer in stack._stack:
+                    low = high = layer._thickness / 2
+                    if isinstance(layer, (ocd.Anode, ocd.Cathode)):
+                        foil = layer._current_collector._thickness / 2
+                        low, high = (foil + sum(layer._side_layers(side)) for side in "ba")
+                    if face is not None:
+                        self.assertAlmostEqual(layer._datum[2] - low, face, places=9)
+                    face = layer._datum[2] + high
+
+    def test_a_roll_swells_only_where_its_electrodes_face(self):
+        """The ends of the strip, and what lies outside the last turn, stay as built."""
+        cell = load("LG M50", "teardowns")
+        built = cell.reference_electrode_assembly
+        roll = cell.at_state_of_charge(100).reference_electrode_assembly
+        profile = roll._layup.get_stack_profile()
+        thickness = dict(zip(profile.names, profile.layer_thickness))
+        length = lambda layer: sum(end - start for start, end in profile.segments.get(layer, ()))
+        cathode = built._layup._cathode._current_collector
+        across = cathode._a_side_coated_coordinates[:, 1]
+        width = np.nanmax(across) - np.nanmin(across)
+        facing = sum(length(f"cathode_{side}_side_coating") for side in "ab")
+        self.assertAlmostEqual(facing * width / built._interfacial_area, 1, places=6)
+        for side in "ab":
+            coating = f"anode_{side}_side_coating"
+            idle = length(f"{coating}_idle") / (length(coating) + length(f"{coating}_idle"))
+            self.assertTrue(0.03 < idle < 0.08, idle)
+            # squeezed as the rest of the roll is, with the solids it had
+            anode, (thick, porosity) = built._layup._anode, roll._layup._anode._idle_coating
+            self.assertEqual(thickness[f"{coating}_idle"], thick)
+            self.assertAlmostEqual(thick * (1 - porosity), anode._coating_thickness * (1 - anode._porosity))
+            self.assertLess(thick, anode._coating_thickness)
+            self.assertGreater(thickness[coating], anode._coating_thickness)
+        # one coating still, from its start to its end, for whoever looks at the roll
+        spirals = [r._component_spirals["anode_a_side_coating"] for r in (built, roll)]
+        for column in (0, -1):
+            np.testing.assert_allclose(spirals[1][column, :2], spirals[0][column, :2], atol=1e-6)
+
+    def test_metal_plates_in_a_roll_as_in_a_stack(self):
+        """Under the coating, and nowhere without a cathode opposite."""
+        cell = load("LFP Cylindrical Tabless Cell")
+        coating = electrodes(load("NMC811 Anode-Free Sulfide Pouch Cell"))[1].interlayer
+        layup = cell.reference_electrode_assembly.layup
+        foil = deepcopy(layup.anode.current_collector)
+        layup.anode = ocd.Anode(formulation=None, current_collector=foil, interlayer=coating)
+        layup.propagate_changes()
+        roll = cell.at_state_of_charge(100).reference_electrode_assembly
+        profile = roll._layup.get_stack_profile()
+        layers = [n for n in profile.names if n.startswith("anode") and not n.endswith("_idle")]
+        self.assertEqual(layers, [
+            "anode_b_side_coating", "anode_b_side_plated", "anode_current_collector",
+            "anode_a_side_plated", "anode_a_side_coating",
+        ])
+        for side in "ab":
+            coated, plated = (profile.segments[f"anode_{side}_side_{k}"] for k in ("coating", "plated"))
+            np.testing.assert_allclose(plated, coated)
+            self.assertGreater(len(profile.segments[f"anode_{side}_side_coating_idle"]), 0)
+        listed = [trace.name for trace in roll.plot_spiral().data if trace.showlegend is not False]
+        self.assertEqual(listed.count("Plated Lithium"), 1)
 
 
 class TestContainers(unittest.TestCase):
@@ -455,7 +565,7 @@ class TestContainers(unittest.TestCase):
             self.assertLess(now.width, can.internal_width + 1e-4)
             self.assertGreater(now.width, can.internal_width - 0.05)
             pressures.append(charged.swelling_report["pressure"])
-        np.testing.assert_allclose(pressures, (0.063, 0.671, 2.199), atol=0.005)
+        np.testing.assert_allclose(pressures, (0.038, 0.630, 2.114), atol=0.005)
 
         # with room for a higher slot, no pressure at all: that makes it less wide
         cell.encapsulation.internal_length += 2
@@ -472,10 +582,10 @@ class TestContainers(unittest.TestCase):
         charged = cell.at_state_of_charge(100)
         core = lambda c: c.reference_electrode_assembly.mandrel.radius
         report = charged.swelling_report
-        self.assertAlmostEqual((size(charged) - size(cell)) * 1e3, 73.7, delta=0.3)  # µm
-        self.assertAlmostEqual((core(charged) - core(cell)) * 1e3, -15.7, delta=0.1)
-        self.assertAlmostEqual(report["pressure"], 7.23, delta=0.05)
-        self.assertAlmostEqual(report["pore_volume_change"], -24.4, delta=0.2)
+        self.assertAlmostEqual((size(charged) - size(cell)) * 1e3, 69.7, delta=0.3)  # µm
+        self.assertAlmostEqual((core(charged) - core(cell)) * 1e3, -14.8, delta=0.1)
+        self.assertAlmostEqual(report["pressure"], 6.78, delta=0.05)
+        self.assertAlmostEqual(report["pore_volume_change"], -23.2, delta=0.2)
         # as drawn, to within what the strip's end and its tabs move
         self.assertAlmostEqual(drawn_radius(charged), size(charged), delta=0.05)
 
@@ -543,7 +653,9 @@ class TestContainers(unittest.TestCase):
         radii = np.array([size(state) for state in states])
         self.assertTrue((np.diff(radii) >= 0).all())
         self.assertAlmostEqual(radii[-1], can)
-        self.assertLess(np.abs(np.diff(radii, 2)).max(), 0.02)
+        free = radii[radii < can - 1e-6]
+        self.assertGreater(len(free), 4)
+        self.assertLess(np.abs(np.diff(free, 2)).max(), 0.01)
         reports = [state.swelling_report for state in states]
         pressures = [report["pressure"] for report in reports]
         self.assertTrue((np.diff(pressures) > 0).all())
@@ -599,7 +711,7 @@ class TestMechanics(unittest.TestCase):
     def test_layers_close_their_pores(self):
         layup = load("LG M50", "teardowns").reference_electrode_assembly.layup
         layup.top_separator.thickness *= 2
-        bottom, top = _Layers(layup).thickness[2:]
+        bottom, top = _Layers(layup).thickness[2:4]
         self.assertAlmostEqual(top, 2 * bottom)
 
         cell = load("NMC811 Stacked Pouch Cell")
@@ -621,6 +733,13 @@ class TestMechanics(unittest.TestCase):
             if anode.interlayer is not None:
                 anode.interlayer.porosity = 40
                 anode.propagate_changes()
+            anode._idle_coating = (anode._coating_thickness, anode._porosity)
+
+            def idle():  # the pores and the solids of a face that no cathode faces
+                thickness, porosity = anode._idle_coating
+                return thickness * porosity, thickness * (1 - porosity)
+
+            hollow_was, solid_was = idle()
             layers = _Layers(layup)
             parts = [layup.cathode, layup._bottom_separator, layup._top_separator]
             parts += [anode.interlayer if anode.interlayer is not None else anode]
@@ -635,6 +754,8 @@ class TestMechanics(unittest.TestCase):
                     if pores > 0.01:
                         self.assertLess(depth(part), deep)
                         self.assertLess(hollow(part), pores)
+            self.assertAlmostEqual(idle()[1] / solid_was, 1, places=9)
+            self.assertLess(idle()[0], hollow_was)
             # a stack's separators are copies of this one
             self.assertEqual(layup.separator._thickness, layup._bottom_separator._thickness)
 

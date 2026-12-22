@@ -74,6 +74,18 @@ class _Electrode(
     # An anode-free anode's interlayer (see Anode); class level for cathodes and old blobs
     _interlayer = None
 
+    # Set by a state of charge (Constructions/Cells/StateOfCharge.py), on its copy only:
+    # metal plated on an anode-free anode, between its foil and its interlayer, as
+    # (name, thickness in m, colour); the coating where no electrode faces it, which stays
+    # as built, as (thickness in m, porosity); and where that is, a side of an anode at the
+    # end of a stack, or all but these stretches (x in m) of each side of a roll's strip
+    _plated = None
+    _a_side_plated_coordinates = None
+    _b_side_plated_coordinates = None
+    _idle_coating = None
+    _idle_side = None
+    _facing = None
+
     # Through-thickness stiffness (Pa) of the coating, unless set
     _coating_stiffness: float
 
@@ -409,6 +421,9 @@ class _Electrode(
                 self._mass_breakdown["Interlayer"] = interlayer._mass_breakdown
                 self._cost += interlayer._cost
                 self._cost_breakdown["Interlayer"] = interlayer._cost_breakdown
+            if self._plated is not None:
+                self._thickness += 2 * self._plated[1]
+            self._leave_idle_side()
             return
         self._calculate_porosity()
         self._calculate_thickness_properties()
@@ -423,6 +438,9 @@ class _Electrode(
         """
         if hasattr(self, "_property_cache"):
             self._property_cache.clear()
+        if self._plated is not None:
+            self._a_side_plated_coordinates = self._plated_coordinates("a")
+            self._b_side_plated_coordinates = self._plated_coordinates("b")
         if self._is_anode_free and self._interlayer is None:
             self._a_side_coating_coordinates = None
             self._b_side_coating_coordinates = None
@@ -433,6 +451,7 @@ class _Electrode(
         def _calculate_side_coordinates(side: str) -> None:
             """Calculate coordinates for one side (a or b)."""
             side_multiplier = 1 if side == "a" else -1
+            metal, coating = self._side_layers(side)
 
             # Calculate coating coordinates
             coating_coordinates = getattr(self._current_collector, f"_{side}_side_coated_coordinates")
@@ -440,14 +459,14 @@ class _Electrode(
             coating_datum = (
                 self._current_collector._datum[0],
                 self._current_collector._datum[1],
-                self._current_collector._datum[2] + side_multiplier * (self._current_collector._thickness / 2 + self._coating_thickness / 2),
+                self._current_collector._datum[2] + side_multiplier * (self._current_collector._thickness / 2 + metal + coating / 2),
             )
 
             x, y, z, _ = self.extrude_footprint(
                 coating_coordinates[:, 0],
                 coating_coordinates[:, 1],
                 coating_datum,
-                self._coating_thickness,
+                coating,
             )
 
             setattr(self, f"_{side}_side_coating_coordinates", np.column_stack([x, y, z]))
@@ -533,6 +552,8 @@ class _Electrode(
         self._thickness = self._coating_thickness * 2 + self._current_collector._thickness
         self._pore_volume = self._coating_volume * self._porosity
 
+        self._leave_idle_side()
+
         _minimum_coating_thickness = self._mass_loading / self._formulation._density
         self._minimum_coating_volume = _minimum_coating_thickness * self._current_collector._coated_area
 
@@ -592,6 +613,7 @@ class _Electrode(
         if electrode._a_side_coating_coordinates is not None:
             figure.add_trace(electrode.right_left_a_side_coating_trace)
             figure.add_trace(electrode.right_left_b_side_coating_trace)
+        figure.add_traces(electrode._plated_traces([electrode], line_width=1))
 
         if hasattr(electrode, "_insulation_material") and electrode._insulation_material is not None:
             figure.add_trace(electrode.right_left_a_side_insulation_trace)
@@ -683,7 +705,7 @@ class _Electrode(
             based on electrode thickness and datum position with locked scaling for thin electrodes.
         """
         # For a bare (anode-free) collector, return the current collector cross-section directly
-        if self._a_side_coating_coordinates is None:
+        if self._a_side_coating_coordinates is None and self._plated is None:
             figure = self.plot_right_left_view(**kwargs)
             figure.data = [trace for trace in figure.data if trace.name in (TRACE_NAME_FOIL, TRACE_NAME_TAB)]
             return figure
@@ -737,6 +759,57 @@ class _Electrode(
         figure.update_layout(legend=self.BOTTOM_LEGEND)
 
         return figure
+
+    def _side_layers(self, side: str) -> Tuple[float, float]:
+        """Thickness (m) of the metal plated on a side, and of its coating."""
+        if side == self._idle_side:
+            return 0.0, self._idle_coating[0]
+        return (self._plated[1] if self._plated is not None else 0.0), self._coating_thickness
+
+    def _leave_idle_side(self) -> None:
+        """Count a side that no electrode faces, at the end of a stack, as it was built."""
+        if self._idle_side is None:
+            return
+        thickness, porosity = self._idle_coating
+        self._thickness = self._current_collector._thickness + sum(
+            sum(self._side_layers(side)) for side in "ab"
+        )
+        self._pore_volume = (
+            self._pore_volume + self._current_collector._coated_area * thickness * porosity
+        ) / 2
+
+    def _plated_coordinates(self, side: str) -> Optional[np.ndarray]:
+        """Where metal has plated on a side: over its coated area, against the foil."""
+        foil, thickness = self._current_collector, self._side_layers(side)[0]
+        if not thickness:
+            return None
+        area = getattr(foil, f"_{side}_side_coated_coordinates")
+        x, y, z = foil._datum
+        z += (1 if side == "a" else -1) * (foil._thickness + thickness) / 2
+        x, y, z, _ = self.extrude_footprint(area[:, 0], area[:, 1], (x, y, z), thickness)
+        return np.column_stack([x, y, z])
+
+    def _plated_traces(self, anodes: list, line_width: float, gl: bool = False) -> list:
+        """The metal plated on ``anodes`` (this one, or a stack's), seen from the side."""
+        if self._plated is None:
+            return []
+        name = f"Plated {self._plated[0]}"
+        traces = [
+            self.create_component_trace(
+                anodes,
+                f"_{side}_side_plated_coordinates",
+                name,
+                line_width,
+                lambda anode: anode._plated[2],
+                unit_conversion_factor=M_TO_MM,
+                order_clockwise="yz",
+                gl=gl,
+            )
+            for side in "ab"
+        ]
+        for trace in traces:
+            trace.update(legendgroup=name, showlegend=trace is traces[0])
+        return traces
 
     def get_a_side_center_line(self) -> np.ndarray:
         """Return the A-side coating center line as an (x, z) array."""

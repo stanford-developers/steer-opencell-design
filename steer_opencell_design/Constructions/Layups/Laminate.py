@@ -18,6 +18,7 @@ from steer_opencell_design.Utils.Ranges import shifted_range
 from steer_opencell_design.Constructions.Layups.StackProfile import (
     StackProfile,
     build_stack_profile,
+    split_center_line,
 )
 
 from steer_opencell_design.Constructions.Layups.Base import (
@@ -110,8 +111,11 @@ class Laminate(_Layup):
         foil on the weld side: they sit in the skip-coat gaps, so they rest on
         the foil and whatever lies over them rests on the tabs.
 
-        The gap between the turns of a loose roll (``_turn_gap``) is the last
-        layer, over the anode's coating: it is wound but not drawn.
+        At a state of charge a coating's stretches that no electrode faces, which stay
+        as built, are a layer of their own beside it (``..._idle``), and metal plated on
+        an anode-free anode is one between its foil and its coating. The gap between the
+        turns of a loose roll (``_turn_gap``) is the last layer, over the anode's
+        coating: it is wound but not drawn.
         """
         specs = [
             ("cathode_b_side_coating", self._cathode.get_b_side_center_line(), self._cathode._coating_thickness),
@@ -123,6 +127,23 @@ class Laminate(_Layup):
             ("anode_a_side_coating", self._anode.get_a_side_center_line(), self._anode._coating_thickness),
             ("top_separator", self._top_separator.get_center_line(), self._top_separator._thickness),
         ]
+        def place(name: str) -> int:
+            return [layer for layer, _, _ in specs].index(name)
+
+        for prefix, electrode in (("cathode", self._cathode), ("anode", self._anode)):
+            if electrode._facing is None:
+                continue
+            for side, facing in electrode._facing.items():
+                name = f"{prefix}_{side}_side_coating"
+                _, line, thickness = specs[place(name)]
+                line, idle = split_center_line(line, facing)
+                specs[place(name)] = (name, line, thickness)
+                specs.insert(place(name), (f"{name}_idle", idle, electrode._idle_coating[0]))
+                if electrode._plated is not None:
+                    line = electrode.get_xz_center_line(electrode._plated_coordinates(side))
+                    at = place(f"{prefix}_current_collector") + (side == "a")
+                    plated = (split_center_line(line, facing)[0], electrode._plated[1])
+                    specs.insert(at, (f"{prefix}_{side}_side_plated", *plated))
         for prefix, electrode in (("cathode", self._cathode), ("anode", self._anode)):
             collector = electrode._current_collector
             if not getattr(collector, "_weld_tabs", None):

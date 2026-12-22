@@ -11,7 +11,9 @@ of it in three steps:
    built charged.
 2. **Electrodes.** Each active material grows or shrinks by its ``expansion_coefficient``
    in proportion to the charge it took part in, and the pores of the coating keep their
-   volume. An anode-free anode gains the metal plated on it.
+   volume. An anode-free anode gains the metal plated on its foil, under its interlayer.
+   Where no electrode faces a coating nothing moves, and it stays as built: outside the
+   anodes at a stack's ends, and at the ends of a roll's strip.
 3. **Container.** A pouch follows its assembly, and so does a flex-frame's film once the
    stack is thicker than the frame. In a rigid can the assembly takes up the change:
 
@@ -36,7 +38,6 @@ from scipy.optimize import brentq
 
 from steer_core.Constants.Units import *
 
-from steer_opencell_design.Components.Interlayers import Interlayer
 from steer_opencell_design.Components.Separators import SolidElectrolyteSeparator
 from steer_opencell_design.Constructions.Cells.FlexFrameCell import FlexFrameCell
 from steer_opencell_design.Constructions.ElectrodeAssemblies.JellyRolls import (
@@ -44,7 +45,7 @@ from steer_opencell_design.Constructions.ElectrodeAssemblies.JellyRolls import (
     WoundJellyRoll,
     _JellyRoll,
 )
-from steer_opencell_design.Materials.Other import InterlayerMaterial
+from steer_opencell_design.Constructions.Layups.StackProfile import center_line_segments
 
 FARADAY = 96485.33212  # C/mol
 
@@ -81,12 +82,15 @@ def at_state_of_charge(cell, percent: float):
     if resized:
         built, assembly = cell._reference_electrode_assembly, charged._reference_electrode_assembly
         room = cell._assembly_room()
+        for electrode in (assembly._layup._cathode, assembly._layup._anode):
+            electrode._idle_coating = (electrode._coating_thickness, electrode._porosity)
         if isinstance(assembly, _JellyRoll):
             # its layers will change thickness where they were wound, not by turning
             assembly._ensure_winding()
             winding = assembly._winding
             turns = winding.template.turns(len(winding.s))
             assembly._held_turns = (turns, winding.s, winding.profile.length)
+            _mark_facing(assembly._layup, winding)
         moved = _position(cell, percent)[1]
         areal = moved / (cell._n_electrode_assembly * built._interfacial_area)
         plated, unknown = _resize_electrodes(assembly._layup, areal)
@@ -201,6 +205,28 @@ def _resize_electrodes(layup, areal: float) -> Tuple[Optional[float], List[str]]
     return _plate(layup._anode, max(areal, 0.0), "Sodium" if sodium else "Lithium"), unknown
 
 
+def _mark_facing(laminate, winding) -> None:
+    """Note the stretches (x in m) of each side of a roll's electrodes that the other one
+    faces: a cathode's a side and an anode's b side at the same place on the strip, an
+    anode's a side and a cathode's b side one turn further out
+    (:meth:`_JellyRoll._calculate_interfacial_area`)."""
+    cathode, anode = laminate._cathode, laminate._anode
+    turn, x = winding.points_per_turn, winding.s + winding.profile.x_origin
+
+    def coated(electrode, side: str) -> List[Tuple[float, float]]:
+        area = getattr(electrode._current_collector, f"_{side}_side_coated_coordinates")
+        return center_line_segments(electrode.get_xz_center_line(area))
+
+    def a_turn_on(segments, here, there) -> List[Tuple[float, float]]:
+        if len(x) <= turn:  # less than a turn: nothing lies over it
+            return []
+        return [tuple(np.interp(segment, here, there)) for segment in segments]
+
+    outer, inner = x[turn:], x[:-turn]
+    cathode._facing = {"a": coated(anode, "b"), "b": a_turn_on(coated(anode, "a"), inner, outer)}
+    anode._facing = {"b": coated(cathode, "a"), "a": a_turn_on(coated(cathode, "b"), outer, inner)}
+
+
 def _resize_coating(electrode, areal: float) -> List[str]:
     """Swell a coating's active materials, keeping its pore volume and mass."""
     if electrode._mass_loading <= 0:
@@ -275,26 +301,14 @@ def _set_porosity(electrode, porosity: float) -> None:
 def _plate(anode, areal: float, metal: str) -> float:
     """Plate ``areal`` (A s/m²) of metal on an anode-free anode; returns its thickness.
 
-    It joins the anode's interlayer, or is one of its own. Its mass came from the
-    cathode, where it is already counted.
+    It grows on the foil, under the anode's interlayer if it has one. Its mass came from
+    the cathode, where it is already counted.
     """
     molar_mass, density, color = PLATED_METALS[metal]
     thickness = areal * molar_mass / (FARADAY * density)
-    if not thickness:
-        return 0.0
-    layer = anode._interlayer
-    if layer is None:
-        material = InterlayerMaterial(
-            name=metal, density=density * KG_TO_G / M_TO_CM**3, specific_cost=0, color=color
-        )
-        layer = Interlayer({material: 100}, thickness=0.0, name=f"Plated {metal.lower()}")
-        anode._interlayer = layer
-    pores = layer._thickness * layer._porosity
-    layer._thickness += thickness
-    layer._porosity = pores / layer._thickness if layer._thickness else 0.0
-    if thickness > layer._thickness / 2:
-        layer._color = color
-    anode._calculate_all_properties()
+    if thickness:
+        anode._plated = (metal, thickness, color)
+        anode._calculate_all_properties()
     return thickness
 
 
@@ -312,8 +326,10 @@ class _Layers:
     and dense layers do not give.
     """
 
-    def __init__(self, layup, repeats: Tuple[int, int, int, int] = (2, 2, 1, 1)):
+    def __init__(self, layup, repeats: Tuple[int, ...] = (2, 2, 1, 1, 0, 0)):
         electrodes = [layup._cathode, layup._anode]
+        # where nothing faces them, last
+        idle = [e._idle_coating or (0.0, 0.0) for e in electrodes]
         self.layup = layup
         # a stack's separators are copies of its own one, which its settings are made on
         self.canonical = getattr(layup, "_canonical_separator", None)
@@ -322,13 +338,19 @@ class _Layers:
             separators[0] = self.canonical
         self.repeats = np.array(repeats, dtype=float)
         self.thickness = np.array(
-            [e._coating_thickness for e in electrodes] + [s._thickness for s in separators]
+            [e._coating_thickness for e in electrodes]
+            + [s._thickness for s in separators]
+            + [thickness for thickness, _ in idle]
         )
         self.porosity = np.array(
-            [e._porosity for e in electrodes] + [s._material._porosity for s in separators]
+            [e._porosity for e in electrodes]
+            + [s._material._porosity for s in separators]
+            + [porosity for _, porosity in idle]
         )
         self.stiffness = np.array(
-            [e._coating_stiffness for e in electrodes] + [s._stiffness for s in separators]
+            [e._coating_stiffness for e in electrodes]
+            + [s._stiffness for s in separators]
+            + [e._coating_stiffness for e in electrodes]
         )
 
     def strain(self, pressure) -> np.ndarray:
@@ -361,6 +383,8 @@ class _Layers:
         porosity = (self.porosity - strain) / (1 - strain)
         layup = self.layup
         for k, electrode in enumerate((layup._cathode, layup._anode)):
+            if electrode._idle_coating is not None:
+                electrode._idle_coating = (thickness[4 + k], porosity[4 + k])
             if not electrode._is_anode_free:
                 _set_porosity(electrode, porosity[k])
             elif electrode._interlayer is not None:
@@ -400,9 +424,12 @@ def _take_up(assembly, built, room) -> Tuple[Optional[float], Tuple[float, float
 
 def _restrain_stack(stack, built, room) -> Tuple[float, bool]:
     """Compress a stack to the wall it has grown past."""
-    repeats = (2 * len(built._cathodes), 2 * len(built._anodes), len(built._separators), 0)
-    layers, before = _Layers(stack._layup, repeats), _Layers(built._layup, repeats)
-    growth = layers.repeats @ (layers.thickness - before.thickness)
+    n = len(built._cathodes)  # as many anode sides face one: not the two outermost
+    layers = _Layers(stack._layup, (2 * n, 2 * n, len(built._separators), 0, 0, 2))
+    growth = n * sum(
+        getattr(stack._layup, e)._thickness - getattr(built._layup, e)._thickness
+        for e in ("_cathode", "_anode")
+    )
     excess = built._thickness + growth - room[0]
     pressure = layers.pressure(excess)
     layers.compress(pressure)
@@ -476,8 +503,11 @@ def _restrain_round_roll(roll, built, room) -> Tuple[float, Tuple[float, float],
     foils = (layup._cathode._current_collector, layup._anode._current_collector)
     hoop = sum(foil._thickness * foil._material.stiffness * 1e9 for foil in foils) / before
     gap = room[0] - outer
+    # over the whole strip, whose ends and stretches that face nothing do not swell
+    strips = [each.get_stack_profile().cum_area[-1] for each in (built._layup, layup)]
+    swelling = strips[1] / strips[0] - 1
     inward, outward, highest, on_can = _balance_roll(
-        inner, outer, gap, growth / before, hoop,
+        inner, outer, gap, swelling, hoop,
         lambda p: (layers.give(p) / before, layers.compliance(p) / before),
     )
     # Drawn between those radii with every turn alike: the pressure differs from turn to
@@ -485,8 +515,7 @@ def _restrain_round_roll(roll, built, room) -> Tuple[float, Tuple[float, float],
     inward = max(inward, CLOSED_SLOT / 2 - inner)
     roll._mandrel._radius = inner + inward
     roll._mandrel._diameter = 2 * roll._mandrel._radius
-    thickness = before * (1 + (outward - inward) / (outer - inner))
-    layers.compress(layers.pressure(before + growth - thickness))
+    layers.compress(layers.pressure(before * (swelling - (outward - inward) / (outer - inner))))
     pressures = min(highest, MAX_PRESSURE), min(on_can, MAX_PRESSURE)
     return outer + outward, pressures, bool(highest <= MAX_PRESSURE or on_can == 0)
 
