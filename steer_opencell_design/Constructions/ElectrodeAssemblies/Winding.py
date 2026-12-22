@@ -1156,15 +1156,15 @@ def wind(
         max_n = _max_samples(template, edges, thick, 0)
     s_held = np.empty(0)
     if held is not None:
-        turns, s = held
+        turns, places = held
         # one turn more than was wound, so a finer template's last samples exist too
-        s = np.append(s, 2 * s[-1] - np.interp(turns[-1] - 1, turns, s))
+        places = np.append(places, 2 * places[-1] - np.interp(turns[-1] - 1, turns, places))
         turns = np.append(turns, turns[-1] + 1)
         max_n = int(turns[-1] * template.points_per_turn)
     is_round = template.kind == "round"
     for _ in range(6):
         if held is not None:
-            s_held = np.interp(template.turns(max_n), turns, s)
+            s_held = np.interp(template.turns(max_n), turns, places)
         out = _wind_taut(
             template.x, template.z, template.nx, template.nz,
             is_round, float(template.radius), float(template.straight) / 2.0,

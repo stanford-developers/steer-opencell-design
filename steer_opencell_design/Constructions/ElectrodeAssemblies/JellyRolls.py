@@ -144,8 +144,9 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
     _schema_version = 5
 
     # Set on the copy ``_Cell.at_state_of_charge`` makes: the as-built winding's turns
-    # and strip positions, which the layers keep as they change thickness.
-    _held_turns: Optional[Tuple[np.ndarray, np.ndarray]] = None
+    # and strip positions, which the layers keep as they change thickness, and the length
+    # of its strip. A strip of another length (a dimension's range) is wound afresh.
+    _held_turns: Optional[Tuple[np.ndarray, np.ndarray, float]] = None
 
     @classmethod
     def _migrate(cls, data: dict, version: int) -> dict:
@@ -666,9 +667,10 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             ``curve_points`` for flat rolls).
         """
         template = self._winding_template(**kwargs)
-        self._winding = wind(
-            self._layup.get_stack_profile(), template, self._tape_spec(), self._held_turns
-        )
+        profile, held = self._layup.get_stack_profile(), self._held_turns
+        if held is not None:
+            held = held[:2] if held[2] == profile.length else None
+        self._winding = wind(profile, template, self._tape_spec(), held)
         self._spiral = self._winding.base_path()
         self._measure_winding()
         if _objective_mode:

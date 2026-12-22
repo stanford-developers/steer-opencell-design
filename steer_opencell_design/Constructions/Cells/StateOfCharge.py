@@ -15,8 +15,8 @@ of it in three steps:
 3. **Container.** A pouch follows its assembly, and so does a flex-frame's film once the
    stack is thicker than the frame. In a rigid can the assembly takes up the change:
 
-   * a stack, or a flat roll once its centre slot has closed, grows to the wall and is
-     compressed from there;
+   * a stack grows to the wall and is compressed from there, and so is a flat roll once
+     the slot at its centre has given what it can;
    * a round roll is held by its own foils, which resist like hoops. A swelling turn
      presses on the turns inside it, so much of the swelling closes pores instead of
      reaching the outside (:func:`_balance_roll`), and the can pushes back once the
@@ -56,9 +56,11 @@ PLATED_METALS = {
 
 MAX_PRESSURE = 100e6  # Pa: past this the layers crush, so the assembly does not fit
 CRUSHED_STIFFNESS = 10e9  # Pa: past it, of what is left, so a solution still exists
-CLOSED_SLOT = 2e-6  # m: a flat roll's centre slot once its first turn has met itself
+CLOSED_SLOT = 2e-6  # m: a roll's centre once its first turn has met itself
 SMALLEST_VOLUME = 1e-5  # what is left of a used-up foil, as a fraction, so it can be drawn
 FIT_TOLERANCE = 1e-8  # m
+NO_PORES = 1e-12  # m³: less is rounding
+DRAWN_TOLERANCE = 1e-6  # m
 
 
 def at_state_of_charge(cell, percent: float):
@@ -83,7 +85,8 @@ def at_state_of_charge(cell, percent: float):
             # its layers will change thickness where they were wound, not by turning
             assembly._ensure_winding()
             winding = assembly._winding
-            assembly._held_turns = (winding.template.turns(len(winding.s)), winding.s)
+            turns = winding.template.turns(len(winding.s))
+            assembly._held_turns = (turns, winding.s, winding.profile.length)
         moved = _position(cell, percent)[1]
         areal = moved / (cell._n_electrode_assembly * built._interfacial_area)
         plated, unknown = _resize_electrodes(assembly._layup, areal)
@@ -111,7 +114,9 @@ def at_state_of_charge(cell, percent: float):
             turn_gap=getattr(assembly._layup, "_turn_gap", 0.0) * M_TO_UM,
             pressure=pressures[0] * 1e-6,
             can_pressure=pressures[1] * 1e-6,
-            pore_volume_change=float(100 * (assembly._pore_volume - pores) / (pores or 1)),
+            pore_volume_change=(
+                float(100 * (assembly._pore_volume / pores - 1)) if pores > NO_PORES else 0.0
+            ),
             fits=fits,
             unknown_materials=unknown,
         )
@@ -220,7 +225,9 @@ def _charge_per_material(formulation, charge: float) -> Dict:
     of coating since the cell was built (positive on charge).
 
     A blend's materials sit at one potential, so their half-cell curves decide how they
-    share it: each has gone from the charge it was made with to its charge there.
+    share it: each has gone from the charge it was made with to its charge there. The
+    blend's curve starts where the last of theirs does, and up to there they share in
+    proportion.
     """
     fractions = [fraction for _, fraction in formulation._converted_fractions("mass")]
     blend = {m: x for m, x in zip(formulation._active_materials, fractions) if x > 0}
@@ -231,17 +238,29 @@ def _charge_per_material(formulation, charge: float) -> Dict:
         curve = material._specific_capacity_curve
         return curve[curve[:, 2] == (1 if charge > 0 else -1)]
 
-    curve = branch(formulation)
-    curve = curve[np.argsort(curve[:, 0])]
-    share = {}
-    for material in blend:
-        half_cell = branch(material)
-        half_cell = half_cell[np.argsort(half_cell[:, 1])]
-        # its charge at each point of the blend's curve, where the shares add up exactly
-        held = np.interp(curve[:, 1], half_cell[:, 1], half_cell[:, 0])
-        now = np.interp(formulation._made_capacity() + charge, curve[:, 0], held)
-        share[material] = now - (material._full_capacity() if material.made_charged else 0.0)
-    return share
+    # what each holds along the blend's curve and, last, as made
+    voltages = branch(formulation)[:, 1]
+    held = {
+        material: np.append(
+            _capacity_at(voltages, branch(material)),
+            material._full_capacity() if material.made_charged else 0.0,
+        )
+        for material in blend
+    }
+    together = sum(fraction * held[material] for material, fraction in blend.items())
+    order = np.argsort(together, kind="stable")
+    return {
+        material: np.interp(together[-1] + charge, together[order], path[order]) - path[-1]
+        for material, path in held.items()
+    }
+
+
+def _capacity_at(voltages: np.ndarray, half_cell: np.ndarray) -> np.ndarray:
+    """A half-cell branch's capacity (A s/kg) at each voltage. Its rows are read in their
+    order, so that a plateau is crossed once and not back and forth."""
+    side = 1 if half_cell[0, 1] <= half_cell[-1, 1] else -1
+    order = np.argsort(side * half_cell[:, 1], kind="stable")
+    return np.interp(side * voltages, side * half_cell[order, 1], half_cell[order, 0])
 
 
 def _set_porosity(electrode, porosity: float) -> None:
@@ -258,6 +277,8 @@ def _plate(anode, areal: float, metal: str) -> float:
     """
     molar_mass, density, color = PLATED_METALS[metal]
     thickness = areal * molar_mass / (FARADAY * density)
+    if not thickness:
+        return 0.0
     layer = anode._interlayer
     if layer is None:
         material = InterlayerMaterial(
@@ -386,32 +407,48 @@ def _restrain_stack(stack, built, room) -> Tuple[float, bool]:
 
 
 def _restrain_flat_roll(roll, room) -> Tuple[float, bool]:
-    """Close a flat roll's centre slot, then compress its layers, until it fits."""
+    """Fit a flat roll into its can both ways: the slot at its centre closes for the can's
+    thickness or opens for its width, and only what that leaves over is compressed."""
 
-    def excess() -> Tuple[float, float]:
+    def over(slot: float) -> Tuple[float, float]:
+        """How much too thick and too wide (m) the roll is with its slot this high."""
+        roll._pressed_height = max(slot, CLOSED_SLOT)
         roll._calculate_pressed_racetrack()
         roll._calculate_roll(_objective_mode=True)
         return roll._thickness - room[0], roll._width - room[1]
 
-    over = excess()
-    for _ in range(20):  # a few do: a narrower slot is almost as much less thickness
-        if over[0] <= FIT_TOLERANCE or roll._pressed_height <= CLOSED_SLOT:
+    # The slot keeps its circumference, so for each µm it closes the roll is that much
+    # thinner and pi / 2 - 1 of it wider.
+    thick, wide = over(roll._pressed_height)
+    for _ in range(20):  # a few do
+        if thick > FIT_TOLERANCE and roll._pressed_height > CLOSED_SLOT:
+            thick, wide = over(roll._pressed_height - thick)
+        elif wide > FIT_TOLERANCE and thick < -FIT_TOLERANCE:
+            thick, wide = over(roll._pressed_height + min(-thick, wide / (np.pi / 2 - 1)))
+        else:
             break
-        roll._pressed_height = max(roll._pressed_height - over[0], CLOSED_SLOT)
-        over = excess()
-    if max(over) <= FIT_TOLERANCE:
+    if max(thick, wide) <= FIT_TOLERANCE:
         return 0.0, True
 
     layers = _Layers(roll._layup)
 
-    def excess_at(pressure: float) -> float:
+    def excess(pressure: float) -> float:
+        """How much too large (m) the roll is at a pressure, with its slot where it does
+        best: closed, or as much too thick as too wide."""
         layers.compress(pressure)
-        return max(excess())
+        for _ in range(20):
+            slot = roll._pressed_height
+            thick, wide = over(slot)
+            best = max(slot - (thick - wide) / (np.pi / 2), CLOSED_SLOT)
+            if abs(best - slot) < FIT_TOLERANCE:
+                break
+            roll._pressed_height = best
+        return max(thick, wide)
 
-    if excess_at(MAX_PRESSURE) > 0:
+    if excess(MAX_PRESSURE) > 0:
         return MAX_PRESSURE, False
-    pressure = brentq(excess_at, 0.0, MAX_PRESSURE, xtol=1e3)
-    layers.compress(pressure)
+    pressure = brentq(excess, 0.0, MAX_PRESSURE, xtol=1e3)
+    excess(pressure)
     return pressure, True
 
 
@@ -427,7 +464,15 @@ def _restrain_round_roll(roll, built, room) -> Tuple[float, Tuple[float, float],
     inner, outer = built._mandrel._radius, built._radius
     growth = turn(layup) - before
     if growth <= 0:
+        # gaps open until the roll is as large as it was. The turns without a cathode
+        # change by another amount, so what every turn needs is found by winding it.
         layup._turn_gap = -growth
+        for _ in range(5):  # a few do
+            roll._calculate_roll(_objective_mode=True)
+            short = outer - roll._radius
+            if abs(short) < DRAWN_TOLERANCE:
+                break
+            layup._turn_gap = max(layup._turn_gap + short / roll._held_turns[0][-1], 0.0)
         return outer, (0.0, 0.0), True
 
     layers = _Layers(layup)
@@ -440,12 +485,13 @@ def _restrain_round_roll(roll, built, room) -> Tuple[float, Tuple[float, float],
     )
     # Drawn between those radii with every turn alike: the pressure differs from turn to
     # turn, and one squeeze that gives the roll its thickness stands for all of them.
+    inward = max(inward, CLOSED_SLOT / 2 - inner)
     roll._mandrel._radius = inner + inward
     roll._mandrel._diameter = 2 * roll._mandrel._radius
     thickness = before * (1 + (outward - inward) / (outer - inner))
     layers.compress(layers.pressure(before + growth - thickness))
     pressures = min(highest, MAX_PRESSURE), min(on_can, MAX_PRESSURE)
-    return outer + outward, pressures, bool(highest <= MAX_PRESSURE)
+    return outer + outward, pressures, bool(highest <= MAX_PRESSURE or on_can == 0)
 
 
 def _balance_roll(

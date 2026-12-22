@@ -18,10 +18,12 @@ from steer_opencell_design.Constructions.Cells.StateOfCharge import (
     _charge_per_material,
     _Layers,
 )
+from steer_opencell_design.Constructions.ElectrodeAssemblies.JellyRolls import FlatWoundJellyRoll
 from steer_opencell_design.Constructions.ElectrodeAssemblies.Winding import wind
 
 # Rounded values for the tests; the reference data carries the cited ones
-EXPANSION = {"NMC811": 2.0, "LFP": -6.8, "Synthetic Graphite": 13.0, "Si (Vendor A)": 280.0}
+EXPANSION = {"NMC811": 2.0, "LFP": -6.8, "Synthetic Graphite": 13.0, "Si (Vendor A)": 280.0,
+             "NFM111 (Vendor B)": -1.0, "Hard Carbon (Vendor D)": 5.0}
 
 
 def load(name, table="cell_references"):
@@ -74,23 +76,32 @@ def sulfur():
     return sulfur
 
 
-def sulfur_foil_pouch(foil):
-    """The stored NMC811 pouch edited into a sulfur cathode on ``foil`` µm of lithium."""
-    cell = load("NMC811 Stacked Pouch Cell")
+def sulfur_foil(foil, base=("NMC811 Stacked Pouch Cell",)):
+    """A stored cell edited into a sulfur cathode on ``foil`` µm of lithium (0: none)."""
+    cell = load(*base)
     layup = cell.reference_electrode_assembly.layup
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # no lithium until the foil is in
         layup.cathode.formulation.active_material_1 = sulfur()
         layup.cathode.formulation.propagate_changes()
-        layup.anode = ocd.Anode(
-            formulation=ocd.AnodeFormulation(active_materials={lithium_foil(): 100}),
-            current_collector=deepcopy(layup.anode.current_collector),
-            mass_loading=foil * 0.0534,
-            porosity=0,
-        )
-        layup.propagate_changes()
+        if foil:
+            anode = layup.anode
+            anode.formulation = ocd.AnodeFormulation(active_materials={lithium_foil(): 100})
+            anode.porosity, anode.mass_loading = 0, foil * 0.0534
+            if anode.insulation_material is not None:
+                anode.insulation_thickness = 0
+            anode.propagate_changes()
+        else:
+            collector = deepcopy(layup.anode.current_collector)
+            layup.anode = ocd.Anode(formulation=None, current_collector=collector)
+            layup.propagate_changes()
         cell.minimum_operating_voltage = cell.minimum_operating_voltage_range[0]
     return cell
+
+
+def drawn_radius(cell):
+    roll = cell.reference_electrode_assembly
+    return roll.get_radius_of_points(roll._winding.envelope())[0] * 1e3
 
 
 def size(cell):
@@ -132,6 +143,7 @@ class TestStateOfCharge(unittest.TestCase):
                 before = cell.serialize()
                 as_built, first = cell.at_state_of_charge(0), cell.at_state_of_charge(80)
                 self.assertEqual(cell.serialize(), before)
+                self.assertIs(first._encapsulation._parent, first)
                 self.assertEqual(as_built.reference_electrode_assembly, cell.reference_electrode_assembly)
                 self.assertEqual(as_built.volumetric_energy, cell.volumetric_energy)
 
@@ -196,15 +208,18 @@ class TestStateOfCharge(unittest.TestCase):
 
         cell = load("NMC811 Anode-Free Sulfide Pouch Cell")
         anode = cell.reference_electrode_assembly.layup.anode
+        anode.interlayer.porosity = 30
+        anode.propagate_changes()
         charged = cell.at_state_of_charge(100)
         plated = charged.swelling_report["plated_thickness"]
-        thickness = charged.reference_electrode_assembly.layup.anode.coating_thickness
-        self.assertAlmostEqual(thickness, anode.interlayer.thickness + plated)
+        layer = charged.reference_electrode_assembly.layup.anode.interlayer
+        self.assertAlmostEqual(layer.thickness, anode.interlayer.thickness + plated)
+        self.assertAlmostEqual(layer._thickness * layer._porosity, anode.interlayer._thickness * 0.3)
         self.assertEqual(charged.mass, cell.mass)  # the lithium came from the cathode
 
     def test_a_cell_built_charged(self):
         """Discharging sulfur on a foil uses up the foil and swells the sulfur."""
-        cell = sulfur_foil_pouch(30)
+        cell = sulfur_foil(30)
         self.assertEqual(cell.state_of_charge, 100)
         cathode, foil = electrodes(cell)
         self.assertLess(cell.reference_electrode_assembly.layup.np_ratio, 1)  # foil-limited
@@ -226,7 +241,7 @@ class TestStateOfCharge(unittest.TestCase):
 
     def test_a_lower_maximum_voltage_leaves_the_cell_as_it_was_built(self):
         """100 % is still the cell as built, and 0 % still uses the whole foil up."""
-        cell = sulfur_foil_pouch(30)
+        cell = sulfur_foil(30)
         capacity = cell.reversible_capacity
         cell.maximum_operating_voltage = 3.0
         self.assertLess(cell.reversible_capacity, capacity)
@@ -234,10 +249,34 @@ class TestStateOfCharge(unittest.TestCase):
         self.assertEqual(size(cell.at_state_of_charge(100)), size(cell))
         self.assertLess(electrodes(cell.at_state_of_charge(0))[1].coating_thickness, 0.01)
 
+    def test_a_higher_minimum_voltage_leaves_some_of_the_foil(self):
+        """0 % is where the first discharge stops, not where the foil is used up."""
+        cell = sulfur_foil(60)
+        whole = electrodes(cell.at_state_of_charge(0))[1].coating_thickness
+        cell.minimum_operating_voltage = 2.2
+        empty = cell.at_state_of_charge(0)
+        self.assertAlmostEqual(empty.swelling_report["voltage"], 2.2, places=2)
+        self.assertGreater(electrodes(empty)[1].coating_thickness, whole + 0.5)
+
+    def test_volume_percent_recipes_swell_the_same(self):
+        by_mass, by_volume = load("NMC811 Stacked Pouch Cell"), load("NMC811 Stacked Pouch Cell")
+        for electrode in electrodes(by_volume):
+            electrode.formulation.basis = "volume"
+        self.assertAlmostEqual(
+            size(by_volume.at_state_of_charge(100)), size(by_mass.at_state_of_charge(100)), places=9
+        )
+
+    def test_dense_layers_have_no_pores_to_lose(self):
+        cell = load("NMC811 Anode-Free LLZO Pouch Cell")
+        cathode = electrodes(cell)[0]
+        cathode.porosity = 0
+        cathode.propagate_changes()
+        self.assertEqual(cell.at_state_of_charge(100).swelling_report["pore_volume_change"], 0)
+
     def test_a_part_charged_blend(self):
         """Sulfur and Li₂S on a foil: each starts from the charge it was made with, and
         together they take all of the charge moved."""
-        cell = sulfur_foil_pouch(30)
+        cell = sulfur_foil(30)
         formulation = electrodes(cell)[0].formulation
         li2s = ocd.CathodeMaterial.from_database("Li₂S")
         li2s.expansion_coefficient = -44
@@ -281,16 +320,25 @@ class TestContainers(unittest.TestCase):
     """How each kind of assembly takes up the change in its container."""
 
     def test_a_blend_shares_its_charge(self):
-        cell = load("LG M50", "teardowns")  # graphite and silicon
-        formulation = electrodes(cell)[1].formulation
-        weights = [x / 100 for x in formulation.active_materials.values()]
-        full = formulation._specific_capacity_curve[:, 0].max()
-        previous = [0.0, 0.0]
-        for charge in np.linspace(0.05, 1, 20) * full:
-            share = list(_charge_per_material(formulation, charge).values())
-            self.assertAlmostEqual(np.dot(share, weights) / charge, 1, places=3)
-            self.assertTrue(all(now >= before for now, before in zip(share, previous)))
-            previous = share
+        """All of it from the first ampere-hour on, and none back: for a plateau (LFP), a
+        partner that starts later (LMO after LMFP), and curves that fall as they charge."""
+        materials = lambda cls, *names: {cls.from_database(name): 50 for name in names}
+        for formulation in (
+            ocd.CathodeFormulation(active_materials=materials(ocd.CathodeMaterial, "NMC811", "LFP")),
+            ocd.CathodeFormulation(active_materials=materials(ocd.CathodeMaterial, "LMFP", "LMO")),
+            ocd.AnodeFormulation(active_materials=materials(ocd.AnodeMaterial, "Lead", "Hard Carbon (Vendor A)")),
+            electrodes(load("LG M50", "teardowns"))[1].formulation,  # graphite and silicon
+        ):
+            names = [m.name for m in formulation.active_materials]
+            weights = [x / 100 for x in formulation.active_materials.values()]
+            full = formulation._specific_capacity_curve[:, 0].max()
+            previous = [0.0, 0.0]
+            for part in (1e-6, 1e-3, *np.linspace(0.01, 1, 40)):
+                with self.subTest(blend=names, charged=part):
+                    share = list(_charge_per_material(formulation, part * full).values())
+                    self.assertAlmostEqual(np.dot(share, weights) / (part * full), 1, places=9)
+                    self.assertTrue(all(now >= before for now, before in zip(share, previous)))
+                    previous = share
 
     def test_a_stack_grows_to_the_wall_and_is_compressed(self):
         cell = load("NMC811 Stacked Prismatic Cell")
@@ -359,6 +407,86 @@ class TestContainers(unittest.TestCase):
         self.assertEqual(pressures[:3], [0, 0, 0])
         self.assertGreater(pressures[3], 1)
 
+    def test_a_flat_roll_as_wide_as_its_can(self):
+        """Closing its slot would only make it wider: it stays as thick as it was, at the
+        least pressure that fits it."""
+        cell = load("LG M50", "teardowns")
+        round_roll = cell.reference_electrode_assembly
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cell.reference_electrode_assembly = FlatWoundJellyRoll.from_round_jelly_roll(round_roll)
+        roll = cell.reference_electrode_assembly
+        previous = 0
+        for soc in (25, 50, 100):
+            charged = cell.at_state_of_charge(soc)
+            now = charged.reference_electrode_assembly
+            self.assertAlmostEqual(now.thickness, roll.thickness, delta=0.005)
+            self.assertAlmostEqual(now.width, roll.width, delta=0.005)
+            self.assertGreater(charged.swelling_report["pressure"], previous)
+            previous = charged.swelling_report["pressure"]
+        self.assertLess(previous, 8)
+
+        # with room for a higher slot, no pressure at all: that makes it less wide
+        cell.encapsulation.internal_length += 2
+        free = cell.at_state_of_charge(100)
+        self.assertEqual(free.swelling_report["pressure"], 0)
+        self.assertGreater(free.reference_electrode_assembly._pressed_height, 8e-4)
+        self.assertLess(free.reference_electrode_assembly.width, roll.width + 1e-4)
+
+    def test_a_round_roll_in_numbers(self):
+        """The LG M50 with the test's coefficients and the default stiffnesses. An
+        independent shooting solver gives the same balance to 0.2 %."""
+        cell = load("LG M50", "teardowns")
+        charged = cell.at_state_of_charge(100)
+        core = lambda c: c.reference_electrode_assembly.mandrel.radius
+        report = charged.swelling_report
+        self.assertAlmostEqual((size(charged) - size(cell)) * 1e3, 73.7, delta=0.3)  # µm
+        self.assertAlmostEqual((core(charged) - core(cell)) * 1e3, -15.7, delta=0.1)
+        self.assertAlmostEqual(report["pressure"], 7.23, delta=0.05)
+        self.assertAlmostEqual(report["pore_volume_change"], -24.4, delta=0.2)
+        # as drawn, to within what the strip's end and its tabs move
+        self.assertAlmostEqual(drawn_radius(charged), size(charged), delta=0.05)
+
+    def test_a_round_roll_with_room_always_fits(self):
+        """Its own foils can squeeze it hard; that is not a question of room."""
+        cell = load("LG M50", "teardowns")
+        for material in electrodes(cell)[1].formulation.active_materials:
+            material.expansion_coefficient = min(material.expansion_coefficient * 12, 1000)
+        self.assertFalse(cell.at_state_of_charge(100).swelling_report["fits"])
+        cell.encapsulation.diameter += 10
+        report = cell.at_state_of_charge(100).swelling_report
+        self.assertEqual((report["pressure"], report["can_pressure"]), (100, 0))
+        self.assertGreater(report["gap"], 1)
+        self.assertTrue(report["fits"])
+        for electrode in electrodes(cell):
+            for material in electrode.formulation.active_materials:
+                material.expansion_coefficient = 1000
+        self.assertGreater(cell.at_state_of_charge(100).reference_electrode_assembly.mandrel.radius, 0)
+
+    def test_a_copy_can_be_looked_at_from_every_side(self):
+        """The ranges of its dimensions too: they wind strips of other lengths."""
+        for name, attributes in (
+            ("LFP Cylindrical Tabless Cell", ("diameter_range",)),
+            ("LFP Flat Wound Prismatic Cell", ("length_range", "width_range")),
+        ):
+            cell = load(name)
+            charged = cell.at_state_of_charge(50)
+            for attribute in attributes:
+                with self.subTest(cell=name, range=attribute):
+                    np.testing.assert_allclose(getattr(charged, attribute), getattr(cell, attribute), rtol=0.02)
+        # a sulfur cathode still without its foil plates nothing, and can be drawn
+        bare = sulfur_foil(0, ("LFP Cylindrical Tabless Cell",)).at_state_of_charge(20)
+        self.assertEqual(bare.swelling_report["plated_thickness"], 0)
+        self.assertTrue(bare.reference_electrode_assembly.plot_spiral().data)
+
+    def test_a_loose_roll_is_drawn_as_large_as_it_was(self):
+        """Its anode has turns of its own, which lose more than the others."""
+        cell = sulfur_foil(60, ("TESLA 4680", "teardowns"))
+        charged = cell.at_state_of_charge(0)
+        self.assertEqual(size(charged), size(cell))
+        self.assertGreater(charged.swelling_report["turn_gap"], 10)
+        self.assertAlmostEqual(drawn_radius(charged), drawn_radius(cell), delta=0.002)
+
     def test_a_round_roll_is_held_by_its_foils(self):
         """It moves smoothly, less than it would unrestrained, and stops at the can."""
         cell = load("LG M50", "teardowns")
@@ -393,7 +521,8 @@ class TestContainers(unittest.TestCase):
         report = charged.swelling_report
         cathode, now = electrodes(cell)[0], electrodes(charged)[0]
         lost = 2 * (cathode.coating_thickness - now.coating_thickness)
-        self.assertAlmostEqual(report["turn_gap"], lost, places=6)
+        # a little less than a turn lost: the turns with only an anode lost nothing here
+        self.assertAlmostEqual(report["turn_gap"] / lost, 0.98, delta=0.02)
         self.assertEqual(report["pressure"], 0)
         self.assertNotIn("turn_gap", charged.reference_electrode_assembly._extruded_spirals)
 
@@ -408,11 +537,26 @@ class TestContainers(unittest.TestCase):
         self.assertAlmostEqual(size(charged), size(cell))
         self.assertGreater(charged.swelling_report["can_pressure"], 0)
         self.assertEqual(charged.swelling_report["gap"], 0)
+        # nor does a stack
+        cell = load("Vendor F NFM", "teardowns")
+        charged = cell.at_state_of_charge(100)
+        room = cell.encapsulation.internal_length / cell.n_electrode_assembly
+        self.assertGreater(size(cell), room)
+        self.assertAlmostEqual(size(charged), size(cell), places=6)
+        next(iter(electrodes(cell)[1].formulation.active_materials)).expansion_coefficient = 0
+        charged = cell.at_state_of_charge(100)
+        self.assertLess(size(charged), size(cell) - 0.01)
+        self.assertEqual(charged.swelling_report["pressure"], 0)
 
 
 class TestMechanics(unittest.TestCase):
 
     def test_layers_close_their_pores(self):
+        layup = load("LG M50", "teardowns").reference_electrode_assembly.layup
+        layup.top_separator.thickness *= 2
+        bottom, top = _Layers(layup).thickness[2:]
+        self.assertAlmostEqual(top, 2 * bottom)
+
         cell = load("NMC811 Stacked Pouch Cell")
         layers = _Layers(cell.reference_electrode_assembly.layup)
         self.assertEqual(layers.give(0)[0], 0)
@@ -423,6 +567,31 @@ class TestMechanics(unittest.TestCase):
         pores = (layers.repeats * layers.thickness * layers.porosity).sum()
         self.assertAlmostEqual(layers.give(1e12)[0], pores)
         self.assertAlmostEqual(layers.give(layers.pressure(pores / 3))[0], pores / 3, places=12)
+
+    def test_squeezed_layers_keep_what_is_in_them(self):
+        """Pores close; solids, and so masses, stay."""
+        for name in ("NMC811 Anode-Free Sulfide Pouch Cell", "NMC811 Stacked Pouch Cell"):
+            layup = load(name).reference_electrode_assembly.layup
+            anode = layup.anode
+            if anode.interlayer is not None:
+                anode.interlayer.porosity = 40
+                anode.propagate_changes()
+            layers = _Layers(layup)
+            parts = [layup.cathode, layup._bottom_separator, layup._top_separator]
+            parts += [anode.interlayer if anode.interlayer is not None else anode]
+            depth = lambda p: getattr(p, "_coating_thickness", None) or p._thickness
+            hollow = lambda p: p._porosity if hasattr(p, "_porosity") else p._material._porosity
+            before = [(p._mass, depth(p) * (1 - hollow(p)), depth(p), hollow(p)) for p in parts]
+            layers.compress(20e6)
+            for part, (mass, solids, deep, pores) in zip(parts, before):
+                with self.subTest(cell=name, part=type(part).__name__):
+                    self.assertAlmostEqual(part._mass / mass, 1, places=9)
+                    self.assertAlmostEqual(depth(part) * (1 - hollow(part)) / solids, 1, places=9)
+                    if pores > 0.01:
+                        self.assertLess(depth(part), deep)
+                        self.assertLess(hollow(part), pores)
+            # a stack's separators are copies of this one
+            self.assertEqual(layup.separator._thickness, layup._bottom_separator._thickness)
 
     def test_the_balance_against_its_closed_form(self):
         """For a small swelling the layers give in proportion to the pressure, and the
@@ -439,9 +608,15 @@ class TestMechanics(unittest.TestCase):
         np.testing.assert_allclose((inward, outward), exact, rtol=2e-3)
         self.assertEqual(on_can, 0)
         # against a can half as far away
-        inward, held, _, on_can = _balance_roll(inner, outer, outward / 2, swelling, hoop, linear)
-        self.assertAlmostEqual(held, outward / 2, places=15)
-        self.assertGreater(on_can, 0)
+        gap = outward / 2
+        inward, held, _, on_can = _balance_roll(inner, outer, gap, swelling, hoop, linear)
+        self.assertAlmostEqual(held, gap, places=15)
+        a, b = np.linalg.solve(
+            [[k * inner ** (k - 1), -k * inner ** (-k - 1)], [outer**k, outer**-k]],
+            [c, gap + swelling * outer / (k**2 - 1)],
+        )
+        slope = a * k * outer ** (k - 1) - b * k * outer ** (-k - 1) - swelling / (k**2 - 1)
+        self.assertAlmostEqual(on_can / (stiffness * (swelling - slope)), 1, places=2)
 
     def test_winding_at_held_turns(self):
         """A strip held where it was wound winds to the same roll, at any resolution."""
@@ -473,8 +648,12 @@ class TestMechanics(unittest.TestCase):
             self.assertAlmostEqual(getattr(type(part).deserialize(part.serialize()), name), 42)
             with self.assertRaises(ValueError):
                 setattr(part, name, 0)
-        copper = layup.anode.current_collector.material
-        self.assertEqual((ocd.CurrentCollectorMaterial.from_database("Aluminum").stiffness, copper.stiffness), (70, 110))
+        layup = load("NMC811 Anode-Free Sulfide Pouch Cell").reference_electrode_assembly.layup
+        plain = load("NMC811 Stacked Pouch Cell").reference_electrode_assembly.layup
+        coatings = [electrode.coating_stiffness for electrode in (plain.cathode, plain.anode)]
+        separators = [part.separator.stiffness for part in (plain, layup)]
+        foils = [e.current_collector.material.stiffness for e in (plain.cathode, plain.anode)]
+        np.testing.assert_allclose([*coatings, *separators, *foils], [120, 70, 80, 20e3, 70, 110])
 
     def test_faraday_constant(self):
         self.assertAlmostEqual(FARADAY / 3.6 / 6.94, 3861.8, places=0)  # mAh/g of lithium

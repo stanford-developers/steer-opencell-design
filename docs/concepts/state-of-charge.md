@@ -85,7 +85,8 @@ stack is thicker than its frame.
 the wall:
 
 - *Stacks* grow to the wall, then compress.
-- *Flat rolls* close the slot at their centre first, then compress.
+- *Flat rolls* use the slot at their centre first: it closes when the can's thickness is
+  the limit, and opens when its width is. Then they compress.
 - *Round rolls* are held by their own foils. A swelling turn has to stretch its foils to
   move outward, so it presses on the turns inside it, and much of the swelling closes
   pores instead of reaching the outside. The radii and pressures come from the balance
@@ -97,9 +98,11 @@ An assembly that is already larger than its can as built is held at its own size
 **Porous layers** give under pressure by closing their pores, by the exponential law
 used for calendering:
 
-$$ \text{strain} = \phi \left(1 - e^{-P / (E \phi)}\right) $$
+```text
+strain = φ · (1 − exp(−P / (E · φ)))
+```
 
-with porosity $\phi$ and stiffness $E$. Foils and dense layers do not give. The
+at pressure P, with porosity φ and stiffness E. Foils and dense layers do not give. The
 stiffnesses can be set, and have these defaults:
 
 | | Default | From |
@@ -134,6 +137,8 @@ with the gap it starts with:
 - Pressures are good to about a factor of two. Published stiffnesses differ by several
   times, with the electrode, the liquid and above all the loads it has already seen: an
   electrode that has been pressed ten times is far stiffer.
+- A flat roll that fills its can exactly depends on where its tabs lie: its pressure can
+  jump by about 1 MPa where one passes the bend as the slot moves.
 - The two outer faces of a stack's outermost anodes are resized like the others, though
   they face no cathode.
 - Swelling that stays after the first cycle, bulging of the can, and pressure applied to
