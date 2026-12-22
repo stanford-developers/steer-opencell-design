@@ -86,9 +86,14 @@ materials made charged, so that a cell built charged starts at the charged end o
 curve and its ``cell.built_state_of_charge`` is 100 %. A ``LithiumInventoryWarning``
 says when neither electrode brings the lithium. Engines before 1.10.0 refuse to load
 such a cell.
+
+**State of charge:** a design's parameters are the cell as built.
+``cell.at_state_of_charge(percent)`` returns a copy with the size the cell has at a state
+of charge, from its active materials' ``expansion_coefficient`` and the room its
+container leaves, and never changes the cell itself.
 """
 
-__version__ = "1.9.0"
+__version__ = "1.10.0"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.

@@ -143,6 +143,11 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
     # Their layup is still valid, so they are re-wound when loaded.
     _schema_version = 5
 
+    # Set on the copy ``_Cell.at_state_of_charge`` makes: the as-built winding's turns
+    # and strip positions, which the layers keep as they change thickness, and the length
+    # of its strip. A strip of another length (a dimension's range) is wound afresh.
+    _held_turns: Optional[Tuple[np.ndarray, np.ndarray, float]] = None
+
     @classmethod
     def _migrate(cls, data: dict, version: int) -> dict:
         if version < 5:
@@ -662,7 +667,10 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             ``curve_points`` for flat rolls).
         """
         template = self._winding_template(**kwargs)
-        self._winding = wind(self._layup.get_stack_profile(), template, self._tape_spec())
+        profile, held = self._layup.get_stack_profile(), self._held_turns
+        if held is not None:  # rebuilding a strip can round its length
+            held = held[:2] if abs(held[2] - profile.length) < 1e-9 else None
+        self._winding = wind(profile, template, self._tape_spec(), held)
         self._spiral = self._winding.base_path()
         self._measure_winding()
         if _objective_mode:
@@ -3911,8 +3919,11 @@ class FlatWoundJellyRoll(_JellyRoll):
         big_thickness, big_width = self._extents_at_length(hi)
         return (small_thickness, big_thickness), (small_width, big_width)
 
+    # Height (m) of the pressed mandrel: the slot the pressed roll is left with
+    _pressed_height = DEFAULT_PRESSED_HEIGHT
+
     def _calculate_pressed_racetrack(
-        self, pressed_height: float = DEFAULT_PRESSED_HEIGHT
+        self, pressed_height: Optional[float] = None
     ) -> Tuple[float, float]:
         """Simulate hot pressing by creating a new spiral with a flatter mandrel geometry.
 
@@ -3924,7 +3935,8 @@ class FlatWoundJellyRoll(_JellyRoll):
         Parameters
         ----------
         pressed_height : float
-            Height of the mandrel after hot pressing in meters (default 0.8mm)
+            Height of the mandrel after hot pressing in meters (default: the roll's
+            ``_pressed_height``, 0.8 mm)
 
         Returns
         -------
@@ -3946,6 +3958,8 @@ class FlatWoundJellyRoll(_JellyRoll):
         )
 
         # Create new mandrel geometry with pressed height
+        if pressed_height is None:
+            pressed_height = self._pressed_height
         pressed_radius = pressed_height / 2  # New radius from pressed height
 
         # Calculate new straight length to maintain same circumference

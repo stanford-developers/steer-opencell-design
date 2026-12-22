@@ -47,6 +47,7 @@ from steer_opencell_design.Utils.Constants import (
     COLOR_GUIDE_MAX_VOLTAGE,
     COLOR_GUIDE_MIN_VOLTAGE,
     COLOR_GUIDE_REVERSIBLE,
+    COLOR_GUIDE_STATE_OF_CHARGE,
 )
 from steer_core.Utils import round_dict_recursive
 from steer_opencell_design.Utils.Outline import outline_mesh
@@ -176,6 +177,14 @@ class _Cell(
         self.operating_voltage_window = operating_voltage_window
         self.name = name
     
+    def _calculate_geometry(self) -> None:
+        """Make and place the assemblies, and fit the encapsulation to them."""
+
+    def _assembly_room(self) -> Optional[Tuple[float, ...]]:
+        """The size (m) a rigid container lets each assembly grow to, or None where the
+        container follows its assembly (a pouch, a flex-frame)."""
+        return None
+
     @abstractmethod
     def _calculate_all_properties(self) -> None:
         """Calculate all cell properties (bulk, electrochemical, and capacity ranges)."""
@@ -1009,6 +1018,8 @@ class _Cell(
                     self.maximum_voltage_guide_trace,
                 ])
 
+            traces.append(self.state_of_charge_guide_trace)  # None for a cell as built
+
         traces.append(self.experimental_capacity_curve_trace)  # None without a curve
         # Filter out None traces (e.g. anode-free has no anode curve trace)
         traces = [t for t in traces if t is not None]
@@ -1509,6 +1520,57 @@ class _Cell(
         return 100.0 if self._reference_electrode_assembly._layup.built_charged else 0.0
 
     @property
+    def state_of_charge(self) -> float:
+        """State of charge in % the cell's dimensions are at: as built, unless this is a
+        copy made by :meth:`at_state_of_charge`."""
+        return getattr(self, "_state_of_charge", self.built_state_of_charge)
+
+    def at_state_of_charge(self, percent: float) -> "_Cell":
+        """A copy of the cell with the size it has at a state of charge.
+
+        The electrodes swell or shrink by their active materials' expansion
+        coefficients (or plate metal, when anode-free) and the assembly takes that up in
+        its container; see :mod:`StateOfCharge`. 0 % is the start of the first charge
+        and 100 % its end, at the maximum operating voltage; for a cell built charged,
+        100 % is the start of the first discharge and 0 % its end, at the minimum one.
+
+        The cell itself never changes: its parameters are those it is built with. Edit
+        it, then ask for a state of charge again. The copy is for looking at: every
+        view works on it, but an edit would treat its size as built.
+
+        Parameters
+        ----------
+        percent : float
+            State of charge in %, from 0 to 100.
+        """
+        from steer_opencell_design.Constructions.Cells.StateOfCharge import at_state_of_charge
+
+        return at_state_of_charge(self, percent)
+
+    @property
+    def swelling_report(self) -> Dict[str, Any]:
+        """How a copy made by :meth:`at_state_of_charge` took up its change of size.
+        For a cell as built, where it stands before any.
+
+        - ``state_of_charge`` (%), ``capacity`` (Ah, its place on the capacity curve)
+          and ``voltage`` (V)
+        - ``plated_thickness``: metal on each face of an anode-free anode (µm), or None
+        - ``gap``: what is left between the assemblies and a rigid can (mm; on the
+          radius of a round roll), or None in a pouch or a flex-frame
+        - ``turn_gap``: space between the turns of a round roll that came loose (µm)
+        - ``pressure``: the highest between the layers (MPa), and ``can_pressure``: on
+          the can
+        - ``pore_volume_change``: of the assembly (%)
+        - ``fits``: False when it fills its can and its layers would have to take more
+          than 100 MPa
+        - ``unknown_materials``: active materials without an expansion coefficient,
+          which kept their size
+        """
+        from steer_opencell_design.Constructions.Cells.StateOfCharge import report
+
+        return getattr(self, "_swelling_report", None) or report(self, self.state_of_charge)
+
+    @property
     def capacity_loss_range(self) -> Tuple[float, float]:
         """Range of achievable capacity loss in Ah.
         
@@ -1712,6 +1774,19 @@ class _Cell(
             self.capacity_loss,
             f"Capacity Loss: {self.capacity_loss:.2f} Ah",
             COLOR_GUIDE_CAPACITY_LOSS,
+        )
+
+    @property
+    def state_of_charge_guide_trace(self) -> Optional[go.Scatter]:
+        """Vertical line marking the state of charge of a copy made by
+        :meth:`at_state_of_charge`; None for a cell as built."""
+        report = getattr(self, "_swelling_report", None)
+        if report is None:
+            return None
+        return self._create_vertical_guide_trace(
+            report["capacity"],
+            f"State of Charge: {report['state_of_charge']:.0f} % ({report['voltage']:.2f} V)",
+            COLOR_GUIDE_STATE_OF_CHARGE,
         )
 
     @property

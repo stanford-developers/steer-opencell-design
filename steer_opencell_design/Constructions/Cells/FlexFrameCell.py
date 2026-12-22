@@ -80,11 +80,14 @@ class FlexFrameCell(_Cell):
 
     def _calculate_all_properties(self) -> None:
         """Calculate all cell properties and position encapsulation."""
+        self._calculate_geometry()
+        super()._calculate_all_properties()
+
+    def _calculate_geometry(self) -> None:
         self._make_assemblies()
         self._position_assemblies()
         self._clip_tabs()
         self._calculate_encapsulation_properties()
-        super()._calculate_all_properties()
 
     def _calculate_encapsulation_properties(self) -> None:
         """Calculate and update all encapsulation-related properties.

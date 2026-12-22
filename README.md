@@ -64,7 +64,7 @@ The full documentation is hosted at **[https://stanford-developers.github.io/ste
 | Section | Contents |
 |---|---|
 | [Getting started](https://stanford-developers.github.io/steer-opencell-design/getting-started/) | Installation, first cell, and the design workflow. |
-| [Concepts](https://stanford-developers.github.io/steer-opencell-design/concepts/hierarchy/) | The object hierarchy, how property changes propagate, and the units convention. |
+| [Concepts](https://stanford-developers.github.io/steer-opencell-design/concepts/hierarchy/) | The object hierarchy, how property changes propagate, the units convention, solid-state cells, and state of charge. |
 | [API reference](https://stanford-developers.github.io/steer-opencell-design/api/) | Generated reference for every material, component, and construction. |
 
 ---
@@ -76,6 +76,7 @@ The full documentation is hosted at **[https://stanford-developers.github.io/ste
 - **Multiple assembly types** — wound jelly rolls (round and flat), z-fold stacks, and punched stacks
 - **Electrochemical curves** — half-cell voltage–capacity curves are combined into full-cell curves with N/P ratio control
 - **Cost and mass breakdowns** — automatic roll-up of cost and mass from component level to cell level
+- **State of charge** — see how a cell swells, plates metal or fills its can as it charges, including cells built charged
 - **Interactive visualization** — Plotly-based cross-sections, top-down views, capacity plots, and sunburst breakdowns
 - **Serialization** — serialize and deserialize full cell configurations for storage and sharing
 - **Database integration** — load reference materials and cell designs from the STEER database
@@ -735,6 +736,8 @@ All cell types (`CylindricalCell`, `PrismaticCell`, `PouchCell`, `FlexFrameCell`
 | `capacity_loss` | Ah | Capacity remaining at minimum voltage |
 | `first_coulombic_efficiency` | % | First discharge over first charge; `None` for a cell built charged |
 | `built_state_of_charge` | % | 0 for a cell built discharged, 100 for one built charged (its cathode is `made_charged`) |
+| `state_of_charge` | % | The state the cell's dimensions are at: as built, or that of a copy made by `at_state_of_charge()` |
+| `swelling_report` | dict | How the cell takes up its change of size at that state: voltage, gap, pressures, pore volume lost |
 | `capacity_curve` | DataFrame | Full-cell voltage vs. capacity data |
 | `cathode_capacity_curve` | DataFrame | Cathode half-cell curve |
 | `anode_capacity_curve` | DataFrame | Anode half-cell curve |
@@ -876,6 +879,7 @@ Shared by `Laminate`, `MonoLayer`, `ZFoldMonoLayer`.
 | `coating_thickness` | µm | Single-side coating thickness |
 | `thickness` | µm | Total electrode thickness (CC + 2× coating) |
 | `porosity` | % | Electrode coating porosity |
+| `coating_stiffness` | MPa | Through-thickness stiffness of the coating, used by `at_state_of_charge()` |
 | `reversible_areal_capacity` | mAh/cm² | Half-cell reversible areal capacity; solves for mass loading |
 | `insulation_material` | — | Insulation material object |
 | `insulation_thickness` | µm | Insulation coating thickness |
@@ -952,6 +956,7 @@ Shared by `Laminate`, `MonoLayer`, `ZFoldMonoLayer`.
 | `irreversible_specific_capacity_scaling_percentage` | % | Scaling adjustment for irreversible capacity |
 | `first_coulombic_efficiency` | % | Reversible over irreversible capacity; `None` keeps the measured curve's |
 | `made_charged` | bool | Goes into the cell charged: a sulfur cathode, a metal foil anode (default `False`) |
+| `expansion_coefficient` | % | How much bigger charged than discharged, of its as-made volume (graphite about 13); `None` when unknown |
 | `voltage_cutoff` | V | Voltage cutoff for half-cell curves |
 | `specific_capacity_curves` | list | List of DataFrames (raw curve data) |
 | `extrapolation_window` | V | Extrapolation window |
@@ -1028,6 +1033,7 @@ Shared by all current collector types.
 | `length` | mm | Separator length |
 | `width` | mm | Separator width |
 | `thickness` | µm | Separator thickness |
+| `stiffness` | MPa | Through-thickness stiffness, used by `at_state_of_charge()` |
 | `areal_cost` | $/m² | Areal cost (adjusts material specific cost) |
 | `name` | — | Separator name |
 

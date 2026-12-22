@@ -63,6 +63,22 @@ class CurrentCollectorMaterial(_VolumedMaterialMixin, Metal):
             **kwargs,
         )
 
+    _stiffness = None  # Pa, once set
+
+    @property
+    def stiffness(self) -> float:
+        """Young's modulus in GPa: how the foil resists the stretch of a swelling roll
+        (read by :meth:`_Cell.at_state_of_charge`). Unless set, aluminium's 70 or, for
+        a denser foil, copper's 110."""
+        if self._stiffness is None:
+            return 70.0 if self.density < 5 else 110.0
+        return self._stiffness * 1e-9
+
+    @stiffness.setter
+    def stiffness(self, stiffness: float) -> None:
+        self.validate_positive_float(stiffness, "stiffness", strictly=True)
+        self._stiffness = stiffness * 1e9
+
 
 class InsulationMaterial(_VolumedMaterialMixin, _Material):
     """
