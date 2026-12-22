@@ -100,14 +100,15 @@ class _Stack(_ElectrodeAssembly):
             z_datum, stack = self.add_layer(stack, self.layup._bottom_separator, z_datum)
 
         # add anode to stack
-        z_datum, stack = self.add_layer(stack, self.layup._anode, z_datum)
+        z_datum, stack = self.add_layer(stack, self._end_anode("b"), z_datum)
 
         # add layups to stack
-        for _ in range(self.n_layers):
+        for layer in range(1, self.n_layers + 1):
             z_datum, stack = self.add_layer(stack, self.layup._bottom_separator, z_datum)
             z_datum, stack = self.add_layer(stack, self.layup._cathode, z_datum)
             z_datum, stack = self.add_layer(stack, self.layup._bottom_separator, z_datum)
-            z_datum, stack = self.add_layer(stack, self.layup._anode, z_datum)
+            anode = self.layup._anode if layer < self.n_layers else self._end_anode("a")
+            z_datum, stack = self.add_layer(stack, anode, z_datum)
 
         # add top separator to stack
         if outer_separators:
@@ -121,6 +122,16 @@ class _Stack(_ElectrodeAssembly):
         self._separators = [s for s in self._stack if isinstance(s, Separator)]
 
         return self._stack
+
+    def _end_anode(self, side: str) -> Anode:
+        """The anode at the bottom of the stack ("b") or its top ("a"): its side there has
+        no cathode opposite, so a state of charge leaves it as built."""
+        anode = self._layup._anode
+        if anode._idle_coating is not None:
+            anode = deepcopy(anode)
+            anode._idle_side = side
+            anode._calculate_all_properties()
+        return anode
 
     def _calculate_interfacial_area(self) -> float:
         """
@@ -333,6 +344,7 @@ class _Stack(_ElectrodeAssembly):
                 gl=True
             )
             traces.append(trace)
+        traces += self._layup._anode._plated_traces(anodes, line_width=0.1, gl=True)
         
         # Create figure with all traces
         figure = go.Figure(data=traces)
@@ -385,8 +397,15 @@ class _Stack(_ElectrodeAssembly):
         if type(new_component) in [Cathode, Anode]:
             new_component._clear_cached_data()
 
+        def half_thickness(component: Any, side: str) -> float:
+            """From a component's datum to its top ("a") or bottom ("b"), in mm."""
+            if getattr(component, "_idle_side", None) is None:
+                return component._thickness * M_TO_MM / 2
+            foil = component._current_collector._thickness
+            return (foil / 2 + sum(component._side_layers(side))) * M_TO_MM
+
         # Calculate new z-datum based on component thickness
-        component_half_thickness = new_component._thickness * M_TO_MM / 2
+        component_half_thickness = half_thickness(new_component, "b")
         
         if len(stack) == 0:
             # First component: place at z_datum + half thickness
@@ -394,7 +413,7 @@ class _Stack(_ElectrodeAssembly):
         else:
             # Subsequent components: account for previous component thickness
             prev_component = stack[-1]
-            prev_half_thickness = prev_component._thickness * M_TO_MM / 2
+            prev_half_thickness = half_thickness(prev_component, "a")
             new_z_datum = z_datum + component_half_thickness + prev_half_thickness
 
         # Update component datum with converted coordinates
@@ -758,14 +777,15 @@ class ZFoldStack(_Stack):
         z_datum, stack = self.add_layer(stack, self.layup._bottom_separator, z_datum)
 
         # add anode to stack
-        z_datum, stack = self.add_layer(stack, self.layup._anode, z_datum)
+        z_datum, stack = self.add_layer(stack, self._end_anode("b"), z_datum)
 
         # add layups to stack
-        for _ in range(self.n_layers):
+        for layer in range(1, self.n_layers + 1):
             z_datum, stack = self.add_layer(stack, bottom_separator, z_datum)
             z_datum, stack = self.add_layer(stack, self.layup._cathode, z_datum)
             z_datum, stack = self.add_layer(stack, top_separator, z_datum)
-            z_datum, stack = self.add_layer(stack, self.layup._anode, z_datum)
+            anode = self.layup._anode if layer < self.n_layers else self._end_anode("a")
+            z_datum, stack = self.add_layer(stack, anode, z_datum)
 
         # add top separator to stack
         z_datum, stack = self.add_layer(stack, top_separator, z_datum)

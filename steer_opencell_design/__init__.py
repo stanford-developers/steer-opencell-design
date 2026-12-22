@@ -93,7 +93,7 @@ of charge, from its active materials' ``expansion_coefficient`` and the room its
 container leaves, and never changes the cell itself.
 """
 
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 
 # Register OpenCell domain tables with the base DataManager so
 # that URL routing (materials/ vs cells/) works for any DataManager instance.

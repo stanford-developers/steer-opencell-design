@@ -81,7 +81,7 @@ class StackProfile:
         return np.where(outside, 0.0, values)
 
 
-def _segments_from_center_line(coords: np.ndarray) -> List[Tuple[float, float]]:
+def center_line_segments(coords: np.ndarray) -> List[Tuple[float, float]]:
     """``[x_start, x_end]`` pairs of a centre line whose segments are NaN-separated."""
     coords = np.asarray(coords, dtype=float)
     if coords.size == 0:
@@ -97,6 +97,21 @@ def _segments_from_center_line(coords: np.ndarray) -> List[Tuple[float, float]]:
     return [(float(x0), float(x1)) for x0, x1 in zip(lows, highs) if x1 > x0]
 
 
+def split_center_line(
+    coords: np.ndarray, stretches: Sequence[Tuple[float, float]]
+) -> Tuple[np.ndarray, np.ndarray]:
+    """A centre line's parts inside and outside ``stretches`` (pairs of x), as centre lines."""
+    parts: Tuple[list, list] = ([], [])
+    for x0, x1 in center_line_segments(coords):
+        inner = {float(x) for pair in stretches for x in pair if x0 < x < x1}
+        cuts = sorted(inner | {x0, x1})
+        for lo, hi in zip(cuts[:-1], cuts[1:]):
+            middle = (lo + hi) / 2
+            outside = not any(a < middle < b for a, b in stretches)
+            parts[outside].extend([(lo, 0.0), (hi, 0.0), (np.nan, np.nan)])
+    return tuple(np.array(part[:-1]).reshape(-1, 2) for part in parts)
+
+
 def build_stack_profile(
     layer_specs: Sequence[Tuple[str, np.ndarray, float]],
 ) -> StackProfile:
@@ -110,7 +125,7 @@ def build_stack_profile(
     thicknesses: List[float] = []
     raw_segments: List[List[Tuple[float, float]]] = []
     for name, coords, thickness in layer_specs:
-        segments = _segments_from_center_line(coords)
+        segments = center_line_segments(coords)
         if not segments or thickness is None or thickness <= 0:
             continue
         names.append(name)
