@@ -659,7 +659,20 @@ class _Electrode(
         figure = self.current_collector.plot_top_down_view(**kwargs)
         figure.data = [trace for trace in figure.data if trace.name in (TRACE_NAME_FOIL, TRACE_NAME_TAB)]
 
-        if self._a_side_coating_coordinates is not None:
+        if self._a_side_coating_coordinates is None:
+            # a bare foil shows the metal plated on it
+            metal = self._plated and self._plated_coordinates(self.top_side)
+            if metal is not None:
+                figure.add_scatter(
+                    x=metal[:, 0] * M_TO_MM,
+                    y=metal[:, 1] * M_TO_MM,
+                    mode="lines",
+                    name=f"Plated {self._plated[0]}",
+                    line=dict(width=1, color="black"),
+                    fillcolor=self._plated[2],
+                    fill="toself",
+                )
+        else:
             # Get the traces to add
             coating_trace = self.top_down_coating_trace
             insulation_trace = self.top_down_insulation_trace
@@ -807,6 +820,7 @@ class _Electrode(
             )
             for side in "ab"
         ]
+        traces = [trace for trace in traces if trace is not None]  # an end anode has one side
         for trace in traces:
             trace.update(legendgroup=name, showlegend=trace is traces[0])
         return traces
@@ -1516,9 +1530,10 @@ class _Electrode(
 
         :return: Tuple containing the minimum and maximum thickness in micrometers.
         """
+        metal = 2 * self._plated[1] * M_TO_UM if self._plated is not None else 0.0
         return (
-            self.coating_thickness_range[0] * 2 + self.current_collector.thickness,
-            self.coating_thickness_range[1] * 2 + self.current_collector.thickness,
+            self.coating_thickness_range[0] * 2 + self.current_collector.thickness + metal,
+            self.coating_thickness_range[1] * 2 + self.current_collector.thickness + metal,
         )
 
     @property

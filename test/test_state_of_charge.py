@@ -99,6 +99,16 @@ def sulfur_foil(foil, base=("NMC811 Stacked Pouch Cell",)):
     return cell
 
 
+def anode_free(name, table="cell_references", interlayer=None):
+    """A stored roll without its anode's coating, or with ``interlayer`` in its place."""
+    cell = load(name, table)
+    anode = electrodes(cell)[1]
+    anode.formulation = None
+    anode.interlayer = interlayer
+    anode.propagate_changes()
+    return cell
+
+
 def drawn_radius(cell):
     roll = cell.reference_electrode_assembly
     return roll.get_radius_of_points(roll._winding.envelope())[0] * 1e3
@@ -234,6 +244,30 @@ class TestStateOfCharge(unittest.TestCase):
         self.assertEqual(listed.count("Plated Lithium"), 1)
         side = charged.reference_electrode_assembly.plot_side_view()
         self.assertIn("Plated Lithium", [trace.name for trace in side.data])
+
+    def test_plated_metal_is_seen_from_every_side(self):
+        """On a bare foil it is all there is to see of the anode's face. The anode at an end
+        of a stack has it on one face alone."""
+        shows = lambda figure: any(
+            (trace.name or "").startswith("Plated Lithium") for trace in figure.data
+        )
+        charged = load("NMC811 Anode-Free LLZO Pouch Cell").at_state_of_charge(100)
+        stack = charged.reference_electrode_assembly
+        for what in (stack.layup.anode, stack.layup, stack, charged):
+            self.assertTrue(shows(what.plot_top_down_view()), type(what).__name__)
+        for end, bare in ((stack._anodes[0], "b"), (stack._anodes[-1], "a")):
+            for plot in (end.plot_cross_section, end.plot_right_left_view):
+                self.assertTrue(shows(plot()))
+            for side in "ab":
+                self.assertEqual(shows(getattr(end, f"plot_{side}_side_view")()), side != bare)
+        for bound in stack.layup.anode.thickness_range:  # there is no coating to change
+            self.assertAlmostEqual(bound, stack.layup.anode.thickness)
+
+        roll = anode_free("LFP Cylindrical Tabless Cell").at_state_of_charge(100)
+        roll = roll.reference_electrode_assembly
+        for plot in (roll.plot_spiral, roll.plot_top_down_view, roll.plot_side_view):
+            listed = [t.name for t in plot().data if t.showlegend is not False]
+            self.assertEqual(listed.count("Plated Lithium"), 1, plot.__name__)
 
     def test_a_cell_built_charged(self):
         """Discharging sulfur on a foil uses up the foil and swells the sulfur."""
@@ -416,12 +450,8 @@ class TestInterfaces(unittest.TestCase):
 
     def test_metal_plates_in_a_roll_as_in_a_stack(self):
         """Under the coating, and nowhere without a cathode opposite."""
-        cell = load("LFP Cylindrical Tabless Cell")
         coating = electrodes(load("NMC811 Anode-Free Sulfide Pouch Cell"))[1].interlayer
-        layup = cell.reference_electrode_assembly.layup
-        foil = deepcopy(layup.anode.current_collector)
-        layup.anode = ocd.Anode(formulation=None, current_collector=foil, interlayer=coating)
-        layup.propagate_changes()
+        cell = anode_free("LFP Cylindrical Tabless Cell", interlayer=coating)
         roll = cell.at_state_of_charge(100).reference_electrode_assembly
         profile = roll._layup.get_stack_profile()
         layers = [n for n in profile.names if n.startswith("anode") and not n.endswith("_idle")]
@@ -435,6 +465,27 @@ class TestInterfaces(unittest.TestCase):
             self.assertGreater(len(profile.segments[f"anode_{side}_side_coating_idle"]), 0)
         listed = [trace.name for trace in roll.plot_spiral().data if trace.showlegend is not False]
         self.assertEqual(listed.count("Plated Lithium"), 1)
+
+    def test_which_side_of_the_strip_faces_what(self):
+        """A flat roll's cathode starts before the anode has made a turn, so its b side, the
+        one toward the core, faces nothing there. Its a side always has the anode over it."""
+        cell = load("LFP Flat Wound Prismatic Cell")
+        roll = cell.at_state_of_charge(100).reference_electrode_assembly
+        segments = roll._layup.get_stack_profile().segments
+        length = lambda layer: sum(end - start for start, end in segments.get(layer, ()))
+        for part, share in (("cathode_a", 0), ("cathode_b", 0.032), ("anode_a", 0.059), ("anode_b", 0.015)):
+            facing, idle = (length(f"{part}_side_coating{k}") for k in ("", "_idle"))
+            self.assertAlmostEqual(idle / (facing + idle), share, places=2, msg=part)
+        # at its start, by the core
+        start, end = segments["cathode_b_side_coating_idle"][0]
+        self.assertAlmostEqual(start, segments["cathode_a_side_coating"][0][0], places=3)
+
+    def test_a_roll_can_lie_anywhere(self):
+        """Where its strip faces what does not depend on where the roll is."""
+        cell, moved = load("LG M50", "teardowns"), load("LG M50", "teardowns")
+        moved.reference_electrode_assembly.layup.datum = (2000, 0, 0)
+        reports = [c.at_state_of_charge(100).swelling_report for c in (cell, moved)]
+        self.assertAlmostEqual(reports[0]["pressure"], reports[1]["pressure"], places=6)
 
 
 class TestContainers(unittest.TestCase):
@@ -582,12 +633,12 @@ class TestContainers(unittest.TestCase):
         charged = cell.at_state_of_charge(100)
         core = lambda c: c.reference_electrode_assembly.mandrel.radius
         report = charged.swelling_report
-        self.assertAlmostEqual((size(charged) - size(cell)) * 1e3, 69.7, delta=0.3)  # µm
-        self.assertAlmostEqual((core(charged) - core(cell)) * 1e3, -14.8, delta=0.1)
-        self.assertAlmostEqual(report["pressure"], 6.78, delta=0.05)
-        self.assertAlmostEqual(report["pore_volume_change"], -23.2, delta=0.2)
+        self.assertAlmostEqual((size(charged) - size(cell)) * 1e3, 68.0, delta=0.3)  # µm
+        self.assertAlmostEqual((core(charged) - core(cell)) * 1e3, -14.5, delta=0.1)
+        self.assertAlmostEqual(report["pressure"], 6.59, delta=0.05)
+        self.assertAlmostEqual(report["pore_volume_change"], -22.5, delta=0.2)
         # as drawn, to within what the strip's end and its tabs move
-        self.assertAlmostEqual(drawn_radius(charged), size(charged), delta=0.05)
+        self.assertAlmostEqual(drawn_radius(charged), size(charged), delta=0.01)
 
     def test_a_round_roll_with_room_always_fits(self):
         """Its own foils can squeeze it hard; that is not a question of room."""
@@ -616,6 +667,9 @@ class TestContainers(unittest.TestCase):
             for attribute in attributes:
                 with self.subTest(cell=name, range=attribute):
                     np.testing.assert_allclose(getattr(charged, attribute), getattr(cell, attribute), rtol=0.02)
+        # a laminate whose coatings are split where they face nothing
+        lines = charged.reference_electrode_assembly.layup.calculate_flattened_center_lines()
+        self.assertIn("anode_a_side_coating_idle", lines)
         # a sulfur cathode still without its foil plates nothing, and can be drawn
         bare = sulfur_foil(0, ("LFP Cylindrical Tabless Cell",)).at_state_of_charge(20)
         self.assertEqual(bare.swelling_report["plated_thickness"], 0)
@@ -639,6 +693,14 @@ class TestContainers(unittest.TestCase):
         cell = sulfur_foil(60, ("TESLA 4680", "teardowns"))
         charged = cell.at_state_of_charge(0)
         self.assertEqual(size(charged), size(cell))
+        self.assertGreater(charged.swelling_report["turn_gap"], 10)
+        self.assertAlmostEqual(drawn_radius(charged), drawn_radius(cell), delta=0.002)
+
+        # with a bare foil, whose gaps lie on the metal: the cathode shrinks by more than it
+        cell = anode_free("LFP Cylindrical Tabless Cell")
+        (lfp,) = electrodes(cell)[0].formulation.active_materials
+        lfp.expansion_coefficient = -50
+        charged = cell.at_state_of_charge(100)
         self.assertGreater(charged.swelling_report["turn_gap"], 10)
         self.assertAlmostEqual(drawn_radius(charged), drawn_radius(cell), delta=0.002)
 

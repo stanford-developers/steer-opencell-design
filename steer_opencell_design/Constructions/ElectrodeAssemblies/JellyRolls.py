@@ -289,6 +289,8 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             ("anode_b_side_coating", "_anode._b_side_coating_coordinates"),
             ("anode_current_collector", "_anode._current_collector._foil_coordinates"),
             ("anode_a_side_coating", "_anode._a_side_coating_coordinates"),
+            ("anode_a_side_plated", "_anode._a_side_plated_coordinates"),
+            ("anode_b_side_plated", "_anode._b_side_plated_coordinates"),
             ("top_separator", "_top_separator._coordinates"),
         ]
 
@@ -510,6 +512,8 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             ("anode_b_side_coating", "_anode._b_side_coating_coordinates"),
             ("anode_current_collector", "_anode._current_collector._foil_coordinates"),
             ("anode_a_side_coating", "_anode._a_side_coating_coordinates"),
+            ("anode_a_side_plated", "_anode._a_side_plated_coordinates"),
+            ("anode_b_side_plated", "_anode._b_side_plated_coordinates"),
             ("top_separator", "_top_separator._coordinates"),
         ]
 
@@ -1692,6 +1696,28 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             trace.showlegend = False
         return traces
 
+    def _plated_outlines(self, coordinates: Dict[str, np.ndarray]) -> List[go.Scatter]:
+        """The plated metal in a view of the roll from outside, by that view's coordinates."""
+        outlines = [
+            coordinates[layer]
+            for layer in ("anode_a_side_plated", "anode_b_side_plated")
+            if layer in coordinates
+        ]
+        return [
+            go.Scatter(
+                x=outline[:, 0] * M_TO_MM,
+                y=outline[:, 1] * M_TO_MM,
+                mode="lines",
+                fill="toself",
+                fillcolor=self._layup._anode._plated[2],
+                line=dict(color="black", width=0.5),
+                name=f"Plated {self._layup._anode._plated[0]}",
+                legendgroup="plated",
+                showlegend=k == 0,
+            )
+            for k, outline in enumerate(outlines)
+        ]
+
     @property
     def cathode_weld_tabs_spiral_trace(self) -> Optional[go.Scatter]:
         return self._weld_tab_trace("cathode", extruded=False)
@@ -1820,6 +1846,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             self.anode_b_side_coating_top_down_trace,
             self.anode_current_collector_top_down_trace,
             self.anode_a_side_coating_top_down_trace,
+            *self._plated_outlines(self._component_top_down_coordinates),
             self.top_separator_top_down_trace,
         ]:
             if trace_property is not None:
@@ -1875,6 +1902,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             self.anode_b_side_coating_right_left_trace,
             self.anode_current_collector_right_left_trace,
             self.anode_a_side_coating_right_left_trace,
+            *self._plated_outlines(self._component_right_left_coordinates),
             self.top_separator_right_left_trace,
         ]:
             if trace_property is not None:

@@ -211,7 +211,7 @@ def _mark_facing(laminate, winding) -> None:
     anode's a side and a cathode's b side one turn further out
     (:meth:`_JellyRoll._calculate_interfacial_area`)."""
     cathode, anode = laminate._cathode, laminate._anode
-    turn, x = winding.points_per_turn, winding.s + winding.profile.x_origin
+    turn, x = winding.points_per_turn, winding.s + laminate.get_stack_profile().x_origin
 
     def coated(electrode, side: str) -> List[Tuple[float, float]]:
         area = getattr(electrode._current_collector, f"_{side}_side_coated_coordinates")
@@ -503,9 +503,11 @@ def _restrain_round_roll(roll, built, room) -> Tuple[float, Tuple[float, float],
     foils = (layup._cathode._current_collector, layup._anode._current_collector)
     hoop = sum(foil._thickness * foil._material.stiffness * 1e9 for foil in foils) / before
     gap = room[0] - outer
-    # over the whole strip, whose ends and stretches that face nothing do not swell
-    strips = [each.get_stack_profile().cum_area[-1] for each in (built._layup, layup)]
-    swelling = strips[1] / strips[0] - 1
+    # over all the turns: where the strip faces nothing it does not swell
+    turns, places, _ = roll._held_turns
+    through = lambda layup: np.trapezoid(layup.get_stack_profile().thickness_at(places), turns)
+    was = through(built._layup)
+    swelling = through(layup) / was - 1
     inward, outward, highest, on_can = _balance_roll(
         inner, outer, gap, swelling, hoop,
         lambda p: (layers.give(p) / before, layers.compliance(p) / before),
@@ -515,7 +517,16 @@ def _restrain_round_roll(roll, built, room) -> Tuple[float, Tuple[float, float],
     inward = max(inward, CLOSED_SLOT / 2 - inner)
     roll._mandrel._radius = inner + inward
     roll._mandrel._diameter = 2 * roll._mandrel._radius
-    layers.compress(layers.pressure(before * (swelling - (outward - inward) / (outer - inner))))
+    thickness = was * (1 + (outward - inward) / (outer - inner))
+
+    def too_thick(pressure: float) -> float:
+        layers.compress(pressure)
+        return through(layup) - thickness
+
+    squeeze = MAX_PRESSURE if too_thick(MAX_PRESSURE) > 0 else 0.0
+    if not squeeze and too_thick(0.0) > 0:
+        squeeze = brentq(too_thick, 0.0, MAX_PRESSURE, xtol=1e3)
+    layers.compress(squeeze)
     pressures = min(highest, MAX_PRESSURE), min(on_can, MAX_PRESSURE)
     return outer + outward, pressures, bool(highest <= MAX_PRESSURE or on_can == 0)
 

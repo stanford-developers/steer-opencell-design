@@ -109,7 +109,7 @@ def split_center_line(
             middle = (lo + hi) / 2
             outside = not any(a < middle < b for a, b in stretches)
             parts[outside].extend([(lo, 0.0), (hi, 0.0), (np.nan, np.nan)])
-    return tuple(np.array(part).reshape(-1, 2) for part in parts)
+    return tuple(np.array(part[:-1]).reshape(-1, 2) for part in parts)
 
 
 def build_stack_profile(

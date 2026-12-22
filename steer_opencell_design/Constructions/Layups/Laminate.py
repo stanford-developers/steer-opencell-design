@@ -159,7 +159,10 @@ class Laminate(_Layup):
                 ),
             )
         if self._turn_gap > 0:
-            specs.append(("turn_gap", self._anode.get_a_side_center_line(), self._turn_gap))
+            bare = self._anode._a_side_coating_coordinates is None
+            foil = self._anode._current_collector
+            line = foil.get_center_line() if bare else self._anode.get_a_side_center_line()
+            specs.append(("turn_gap", line, self._turn_gap))
         return specs
 
     def get_stack_profile(self) -> StackProfile:
