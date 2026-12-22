@@ -74,7 +74,18 @@ its size, and a warning names it.
     material by volume.
 
 **An anode-free anode** gains the plated metal: 4.85 µm of lithium, or 8.86 µm of
-sodium, on each face per mAh/cm². It is dense, and joins the interlayer if there is one.
+sodium, on each face per mAh/cm². It is dense, and grows on the foil: under the
+interlayer (a silver-carbon coating, say) if there is one, which keeps its own thickness.
+
+**Only where the electrodes face each other.** A coating with no electrode opposite takes
+no charge, so it stays as built, and no metal plates there:
+
+- the outer face of the anode at each end of a stack;
+- in a roll, the stretches where the anode is wound further than the cathode, and the
+  outside of the last turn.
+
+The thicknesses in the report, and of the electrodes in the layup, are those of the
+coatings that do face each other.
 
 ## How the container takes it up
 
@@ -139,8 +150,8 @@ with the gap it starts with:
   electrode that has been pressed ten times is far stiffer.
 - A flat roll that fills its can exactly depends on where its tabs lie: its pressure can
   jump by 1 to 2 MPa where one passes the bend as the slot moves.
-- The two outer faces of a stack's outermost anodes are resized like the others, though
-  they face no cathode.
+- An anode is a little wider than its cathode. That edge is resized with the rest of the
+  coating, though it faces nothing.
 - Swelling that stays after the first cycle, bulging of the can, and pressure applied to
   a pouch from outside are not modelled.
 - A cell is built fully discharged or fully charged. A pre-lithiated anode is neither.

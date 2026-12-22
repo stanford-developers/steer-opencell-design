@@ -50,7 +50,7 @@ objective read, so the two always agree.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -971,21 +971,30 @@ class WindingResult:
             return 0.0
         return float(value)
 
+    def layer_segments(self, name: str) -> List[Tuple[float, float, int]]:
+        """A layer's segments along the strip, each with its index in the profile: a
+        coating's own, and those that a state of charge left as built (``..._idle``)."""
+        names = self.profile.names
+        return sorted(
+            (float(s0), float(s1), names.index(layer))
+            for layer in (name, f"{name}_idle")
+            for s0, s1 in self.profile.segments.get(layer, ())
+        )
+
     def layer_path(self, name: str) -> Tuple[np.ndarray, np.ndarray]:
         """A layer's centre-line path and its outward normals.
 
-        One NaN row separates the layer's segments. Every segment ends exactly at
-        the layer's end; where a layer beneath it starts or stops the path bends
-        over the step (one row at the edge) instead of jumping.
+        One NaN row separates the layer's segments (:meth:`layer_segments`). Every
+        segment ends exactly at the layer's end; where a layer beneath it starts or
+        stops the path bends over the step (one row at the edge) instead of jumping.
         """
         profile = self.profile
-        c = profile.names.index(name)
-        half = profile.layer_thickness[c] / 2
-        bottom = self.layer_bottom(c)
         rows, normals = [], []
         nan_row = np.full((1, N_COLS), np.nan)
         nan_n = np.full((1, 2), np.nan)
-        for s0, s1 in profile.segments[name]:
+        for s0, s1, c in self.layer_segments(name):
+            half = profile.layer_thickness[c] / 2
+            bottom = self.layer_bottom(c)
             k0 = int(np.argmin(np.abs(profile.edges - s0)))
             k1 = int(np.argmin(np.abs(profile.edges - s1)))
             lo = int(np.searchsorted(self.s, s0, side="right"))
@@ -1212,20 +1221,23 @@ def wind(
 # --------------------------------------------------------------------------- #
 # Extrusion
 # --------------------------------------------------------------------------- #
-def extrude_path(path: np.ndarray, normals: np.ndarray, thickness: float, kind: str) -> np.ndarray:
-    """A closed outline of a centre-line path thickened by ``thickness``.
+def extrude_path(
+    path: np.ndarray, normals: np.ndarray, thickness: Union[float, np.ndarray], kind: str
+) -> np.ndarray:
+    """A closed outline of a centre-line path thickened by ``thickness`` (one, or one for
+    each segment).
 
     Per NaN-separated segment: the outer edge, two padding rows, then the inner
     edge reversed; NaN rows between segments (the layout plots expect).
     """
     if path.size == 0:
         return path.copy()
-    half = thickness / 2.0
     nan_row = np.full((1, path.shape[1]), np.nan)
     valid = ~np.isnan(path[:, X_UNWRAPPED_COL])
     bounds = np.flatnonzero(np.diff(np.concatenate(([False], valid, [False])).astype(np.int8)))
     out = []
-    for start, end in zip(bounds[0::2], bounds[1::2]):
+    halves = np.broadcast_to(np.asarray(thickness) / 2.0, len(bounds) // 2)
+    for start, end, half in zip(bounds[0::2], bounds[1::2], halves):
         seg, nrm = path[start:end], normals[start:end]
         outer, inner = seg.copy(), seg.copy()
         outer[:, X_COORD_COL] = seg[:, X_COORD_COL] + half * nrm[:, 0]
@@ -1247,20 +1259,19 @@ def extrude_path(path: np.ndarray, normals: np.ndarray, thickness: float, kind: 
 
 
 def component_paths(
-    result: WindingResult, thicknesses: Dict[str, float]
+    result: WindingResult,
 ) -> Tuple[Dict[str, np.ndarray], Dict[str, np.ndarray]]:
     """Every layer's (and the tape's) centre-line path and extruded outline."""
     paths: Dict[str, np.ndarray] = {}
     outlines: Dict[str, np.ndarray] = {}
     kind = result.template.kind
-    for c, name in enumerate(result.profile.names):
+    for name in dict.fromkeys(n.removesuffix("_idle") for n in result.profile.names):
         if name == "turn_gap":  # empty space between the turns of a loose roll
             continue
         path, normals = result.layer_path(name)
         paths[name] = path
-        outlines[name] = extrude_path(
-            path, normals, thicknesses.get(name, float(result.profile.layer_thickness[c])), kind
-        )
+        layers = [c for _, _, c in result.layer_segments(name)]
+        outlines[name] = extrude_path(path, normals, result.profile.layer_thickness[layers], kind)
     tape, tape_normals = result.tape_path()
     if tape.size:
         paths["tape"] = tape

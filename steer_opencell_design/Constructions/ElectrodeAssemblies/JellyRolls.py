@@ -3,7 +3,7 @@
 
 """Jelly roll electrode assemblies wound around cylindrical or flat mandrels."""
 
-from typing import Union, Dict, Iterable, Tuple, Any, Optional, Callable
+from typing import Union, Dict, Iterable, List, Tuple, Any, Optional, Callable
 from abc import ABC, abstractmethod
 from copy import copy, deepcopy
 import warnings
@@ -289,6 +289,8 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             ("anode_b_side_coating", "_anode._b_side_coating_coordinates"),
             ("anode_current_collector", "_anode._current_collector._foil_coordinates"),
             ("anode_a_side_coating", "_anode._a_side_coating_coordinates"),
+            ("anode_a_side_plated", "_anode._a_side_plated_coordinates"),
+            ("anode_b_side_plated", "_anode._b_side_plated_coordinates"),
             ("top_separator", "_top_separator._coordinates"),
         ]
 
@@ -510,6 +512,8 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             ("anode_b_side_coating", "_anode._b_side_coating_coordinates"),
             ("anode_current_collector", "_anode._current_collector._foil_coordinates"),
             ("anode_a_side_coating", "_anode._a_side_coating_coordinates"),
+            ("anode_a_side_plated", "_anode._a_side_plated_coordinates"),
+            ("anode_b_side_plated", "_anode._b_side_plated_coordinates"),
             ("top_separator", "_top_separator._coordinates"),
         ]
 
@@ -675,9 +679,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
         self._measure_winding()
         if _objective_mode:
             return
-        self._component_spirals, self._extruded_spirals = component_paths(
-            self._winding, self._component_thicknesses()
-        )
+        self._component_spirals, self._extruded_spirals = component_paths(self._winding)
         self._place_winding(**kwargs)
 
     def _tape_requested(self) -> bool:
@@ -697,19 +699,6 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
         if self._tape_length_driver == TapeDriver.TAPE_DRIVEN:
             return TapeSpec(thickness=self._tape._thickness, length=self._tape._length)
         return TapeSpec(thickness=self._tape._thickness, wraps=self._additional_tape_wraps)
-
-    def _component_thicknesses(self) -> Dict[str, float]:
-        """Per-component layer thicknesses used for extrusion."""
-        return {
-            "top_separator": self._layup.top_separator._thickness,
-            "anode_a_side_coating": self._layup.anode._coating_thickness,
-            "anode_current_collector": self._layup.anode.current_collector._thickness,
-            "anode_b_side_coating": self._layup.anode._coating_thickness,
-            "bottom_separator": self._layup.bottom_separator._thickness,
-            "cathode_a_side_coating": self._layup.cathode._coating_thickness,
-            "cathode_current_collector": self._layup.cathode.current_collector._thickness,
-            "cathode_b_side_coating": self._layup.cathode._coating_thickness,
-        }
 
     @abstractmethod
     def _winding_template(self, **kwargs) -> WindingTemplate:
@@ -1495,14 +1484,14 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
         return self._cost
 
     def _format_spiral_trace(
-        self, property_name: str, color: str, name: str, line_width: int = 0
+        self, property_name: Union[str, pd.DataFrame], color: str, name: str, line_width: int = 0
     ) -> Optional[go.Scatter]:
         """Format spiral data into Plotly scatter trace.
 
         Parameters
         ----------
-        property_name : str
-            Name of the DataFrame property to use for trace data
+        property_name : str or DataFrame
+            Name of the DataFrame property to use for trace data, or the data
         color : str
             Color for the trace line
         name : str
@@ -1521,7 +1510,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             If property_name does not exist on the object
         """
 
-        df = getattr(self, property_name)
+        df = getattr(self, property_name) if isinstance(property_name, str) else property_name
 
         # Build customdata array for rich hover (theta, length, radius, x, z, turns)
         customdata = np.stack(
@@ -1565,14 +1554,14 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
         return trace
 
     def _format_extruded_spiral_trace(
-        self, property_name: str, color: str, name: str
+        self, property_name: Union[str, pd.DataFrame], color: str, name: str
     ) -> Optional[go.Scatter]:
         """Format extruded spiral data into filled Plotly scatter trace.
 
         Parameters
         ----------
-        property_name : str
-            Name of the DataFrame property to use for trace data
+        property_name : str or DataFrame
+            Name of the DataFrame property to use for trace data, or the data
         color : str
             Fill color for the extruded shape
         name : str
@@ -1589,7 +1578,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             If property_name does not exist on the object
         """
 
-        df = getattr(self, property_name)
+        df = getattr(self, property_name) if isinstance(property_name, str) else property_name
 
         # The extruded fills carry no hover of their own: the co-located line
         # spirals provide the rich hover, and dropping the per-point
@@ -1693,6 +1682,42 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             return self._format_extruded_spiral_trace(f"{electrode}_weld_tabs_{suffix}", color, name)
         return self._format_spiral_trace(f"{electrode}_weld_tabs_{suffix}", color, name)
 
+    def _plated_traces(self, extruded: bool) -> List[go.Scatter]:
+        """The metal plated on both faces of an anode-free anode's foil, if any."""
+        spirals = self._extruded_spirals if extruded else self._component_spirals
+        form = self._format_extruded_spiral_trace if extruded else self._format_spiral_trace
+        traces = []
+        for layer in ("anode_a_side_plated", "anode_b_side_plated"):
+            if layer in spirals:
+                metal, _, color = self._layup._anode._plated
+                frame = SpiralCalculator.format_np_spiral_for_df(spirals[layer])
+                traces.append(form(frame, color, f"Plated {metal}"))
+        for trace in traces[1:]:  # one entry in the legend for both
+            trace.showlegend = False
+        return traces
+
+    def _plated_outlines(self, coordinates: Dict[str, np.ndarray]) -> List[go.Scatter]:
+        """The plated metal in a view of the roll from outside, by that view's coordinates."""
+        outlines = [
+            coordinates[layer]
+            for layer in ("anode_a_side_plated", "anode_b_side_plated")
+            if layer in coordinates
+        ]
+        return [
+            go.Scatter(
+                x=outline[:, 0] * M_TO_MM,
+                y=outline[:, 1] * M_TO_MM,
+                mode="lines",
+                fill="toself",
+                fillcolor=self._layup._anode._plated[2],
+                line=dict(color="black", width=0.5),
+                name=f"Plated {self._layup._anode._plated[0]}",
+                legendgroup="plated",
+                showlegend=k == 0,
+            )
+            for k, outline in enumerate(outlines)
+        ]
+
     @property
     def cathode_weld_tabs_spiral_trace(self) -> Optional[go.Scatter]:
         return self._weld_tab_trace("cathode", extruded=False)
@@ -1741,6 +1766,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
                 # after the foils, so a tab shows over its skip-coat gap
                 self.cathode_weld_tabs_extruded_spiral_trace,
                 self.anode_weld_tabs_extruded_spiral_trace,
+                *self._plated_traces(extruded=True),
             ]
 
             line_traces = [
@@ -1754,6 +1780,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
                 self.cathode_b_side_coating_spiral_trace,
                 self.cathode_weld_tabs_spiral_trace,
                 self.anode_weld_tabs_spiral_trace,
+                *self._plated_traces(extruded=False),
             ]
 
             if (
@@ -1819,6 +1846,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             self.anode_b_side_coating_top_down_trace,
             self.anode_current_collector_top_down_trace,
             self.anode_a_side_coating_top_down_trace,
+            *self._plated_outlines(self._component_top_down_coordinates),
             self.top_separator_top_down_trace,
         ]:
             if trace_property is not None:
@@ -1874,6 +1902,7 @@ class _JellyRoll(_ElectrodeAssembly, ABC):
             self.anode_b_side_coating_right_left_trace,
             self.anode_current_collector_right_left_trace,
             self.anode_a_side_coating_right_left_trace,
+            *self._plated_outlines(self._component_right_left_coordinates),
             self.top_separator_right_left_trace,
         ]:
             if trace_property is not None:
