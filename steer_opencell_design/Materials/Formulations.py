@@ -843,12 +843,24 @@ class _ElectrodeFormulation(
         """Active materials mapped to their weight percentages (0-100)."""
         return {key: value * 100 for key, value in self._active_materials.items()}
 
+    def _capacity_made(self, charged: bool) -> float:
+        """Full capacity (A s per kg of coating) of the active materials made charged,
+        or of those made discharged."""
+        fractions = [fraction for _, fraction in self._converted_fractions("mass")]
+        return sum(
+            fraction * material._full_capacity()
+            for material, fraction in zip(self._active_materials, fractions)
+            if fraction > 0 and material.made_charged == charged
+        )
+
     @property
     def made_charged(self) -> bool:
-        """Whether every active material in the blend is made charged
+        """Whether most of the electrode's capacity is in active materials made charged
         (see ``_ActiveMaterial.made_charged``)."""
-        blend = [m for m, fraction in self._active_materials.items() if fraction > 0]
-        return bool(blend) and all(material.made_charged for material in blend)
+        made = {m.made_charged for m, x in self._active_materials.items() if x > 0}
+        if len(made) == 2:
+            return self._capacity_made(charged=True) > self._capacity_made(charged=False)
+        return True in made
 
     # ------------------------------------------------------------------
     # Indexed slot getters

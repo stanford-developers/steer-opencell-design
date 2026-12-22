@@ -17,7 +17,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from typing import List, Tuple, Union, Optional, Type
-from copy import deepcopy
+from copy import copy, deepcopy
 import base64
 from io import StringIO
 
@@ -711,6 +711,15 @@ class _ActiveMaterial(
         material made discharged (NMC, Li₂S, graphite).
         """
         return getattr(self, "_made_charged", False)
+
+    def _full_capacity(self) -> float:
+        """Specific capacity (A s/kg) when fully charged, at the end of the longest
+        curve, whatever the voltage cutoff."""
+        material = copy(self)
+        limit = max if isinstance(self, CathodeMaterial) else min
+        material._voltage_cutoff = limit(self._voltage_operation_window)
+        material._refresh_specific_capacity_curve()
+        return material._irreversible_specific_capacity
 
     @property
     def irreversible_specific_capacity(self) -> float:

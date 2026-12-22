@@ -239,14 +239,14 @@ class _Layup(
             areal_cap = curve[:, 0] / coated_area
             cathode_areal = np.column_stack([areal_cap, curve[:, 1], curve[:, 2]])
 
-            areal_curve = self._full_cell_areal_curve(cathode_areal)
+            areal_curve, _ = self._full_cell_areal_curve(cathode_areal)
         else:
             # Legacy path: full layup copy
             layup = layup_or_formulation
             layup._cathode._formulation.voltage_cutoff = voltage_cutoff
             layup._cathode.formulation = layup._cathode._formulation
 
-            areal_curve = self._full_cell_areal_curve(
+            areal_curve, _ = self._full_cell_areal_curve(
                 layup._cathode._areal_capacity_curve
             )
         
@@ -325,11 +325,11 @@ class _Layup(
         )
 
     def _resolve_anode_areal_curve(self, cathode_areal_curve: np.ndarray) -> np.ndarray:
-        """Return the anode areal curve, or a V=0 proxy for an anode that only plates.
+        """Return the anode areal curve, or a flat proxy for an anode that only plates.
 
-        An anode-free anode does, and so does a full one (a metal foil) facing a
-        cathode that brings its own lithium or sodium: it is plated on top of the
-        foil, whose own capacity then does not limit the cell.
+        An anode-free anode does, at V=0, and so does a full one (a metal foil) facing
+        a cathode that brings its own lithium or sodium: that is plated on top of the
+        foil, at the foil's own voltage, so the foil's capacity does not limit the cell.
 
         Parameters
         ----------
@@ -339,29 +339,53 @@ class _Layup(
         Returns
         -------
         np.ndarray
-            Real anode areal curve, or a synthetic V=0 proxy.
+            Real anode areal curve, or a synthetic flat proxy.
         """
-        if self._anode._is_anode_free or (
-            self._anode._formulation.made_charged and not self.built_charged
-        ):
+        anode = self._anode
+        if anode._is_anode_free:
             return self._build_zero_voltage_anode_proxy(cathode_areal_curve)
-        return self._anode._areal_capacity_curve
+        curve = anode._areal_capacity_curve
+        if anode._formulation.made_charged and not self.built_charged:
+            proxy = self._build_zero_voltage_anode_proxy(cathode_areal_curve)
+            for direction in (1, -1):
+                voltage = np.median(curve[curve[:, 2] == direction, 1])
+                proxy[proxy[:, 2] == direction, 1] = voltage
+            return proxy
+        return curve
 
-    def _full_cell_areal_curve(self, cathode_curve: np.ndarray) -> np.ndarray:
-        """The full-cell areal curve of a cathode areal curve with this layup's anode.
+    # How far (A s/m²) the cathode's and the anode's areal curves sit along the full
+    # cell's capacity axis; set only on a cell built charged
+    _half_cell_offsets = (0.0, 0.0)
 
-        A cell built discharged lines its electrodes up at zero capacity, where both
-        are discharged. One built charged lines them up at their charged ends instead,
-        and counts its capacity from where the first of them runs out.
+    def _made_areal_charge(self) -> float:
+        """Charge (A s/m²) the cathode is made with: its active materials' made charged."""
+        cathode = self._cathode
+        return cathode._mass_loading * cathode._formulation._capacity_made(charged=True)
+
+    def _full_cell_areal_curve(
+        self, cathode_curve: np.ndarray
+    ) -> Tuple[np.ndarray, Tuple[float, float]]:
+        """The full-cell areal curve of a cathode areal curve with this layup's anode, and
+        how far (A s/m²) each of the two sits along its capacity axis.
+
+        A cell built discharged pairs its electrodes at zero capacity, where both are
+        discharged. In one built charged the anode is full while the cathode is as it was
+        made, so the anode's curve is moved to end there: at the cathode's full charge,
+        not at its voltage cutoff, or a lower cutoff would bring lithium in from nowhere.
+        The capacity then counts from where the first of the two runs out.
         """
         anode_curve = self._resolve_anode_areal_curve(cathode_curve)
         if not self.built_charged:
-            return self._compute_areal_full_cell_curve(cathode_curve, anode_curve)[1]
-        anode_curve = anode_curve.copy()
-        anode_curve[:, 0] += cathode_curve[:, 0].max() - anode_curve[:, 0].max()
+            curve = self._compute_areal_full_cell_curve(cathode_curve, anode_curve)[1]
+            return curve, (0.0, 0.0)
+        shift = 0.0
+        if not self._anode._is_anode_free:
+            shift = self._made_areal_charge() - anode_curve[:, 0].max()
+            anode_curve = anode_curve + [shift, 0, 0]
         curve = self._compute_areal_full_cell_curve(cathode_curve, anode_curve)[1]
-        curve[:, 0] -= curve[:, 0].min()
-        return curve
+        start = curve[:, 0].min()
+        curve[:, 0] -= start
+        return curve, (-start, shift - start)
 
     def _calculate_areal_capacity_curves(self) -> Tuple[float, np.ndarray]:
         """
@@ -389,7 +413,9 @@ class _Layup(
         if not self._anode._is_anode_free and anode_areal_curve is None:
             return self._np_ratio, self._areal_capacity_curve
 
-        self._areal_capacity_curve = self._full_cell_areal_curve(cathode_areal_curve)
+        self._areal_capacity_curve, offsets = self._full_cell_areal_curve(cathode_areal_curve)
+        if offsets != self._half_cell_offsets:
+            self._half_cell_offsets = offsets
 
         # an anode-free anode has an infinite capacity ratio
         if self._anode._is_anode_free:
@@ -653,14 +679,12 @@ class _Layup(
             self.anode.areal_capacity_curve_trace,
             self.areal_capacity_curve_trace,
         ]
+        for trace, offset in zip(traces, self._half_cell_offsets):
+            if trace is not None and offset:
+                trace.x = np.asarray(trace.x) + offset * S_TO_H * A_TO_mA / M_TO_CM**2
 
         # Filter out None traces (e.g. anode-free has no anode curve trace)
         traces = [t for t in traces if t is not None]
-
-        if self.built_charged:  # its curves meet at the charged end
-            charged = max(self.areal_capacity_curve_trace.x)
-            for trace in traces:
-                trace.x = np.asarray(trace.x) + charged - max(trace.x)
 
         # add the traces
         fig.add_traces(traces)
@@ -1208,7 +1232,7 @@ class _Layup(
             _cathode.formulation = _cathode._formulation
 
             # compute the full-cell curve
-            full_cell_curve = self._full_cell_areal_curve(
+            full_cell_curve, _ = self._full_cell_areal_curve(
                 _cathode._areal_capacity_curve
             )
 

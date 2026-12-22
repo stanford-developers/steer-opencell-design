@@ -212,10 +212,13 @@ class _Cell(
                     "a lithium foil is.",
                     LithiumInventoryWarning,
                 )
-        elif any(m.made_charged and x > 0 for m, x in cathode._active_materials.items()):
+        made = {m.made_charged for m, x in cathode._active_materials.items() if x > 0}
+        if len(made) == 2:
+            state = "charged" if layup.built_charged else "discharged"
             warnings.warn(
                 f"{self.name}: the cathode blends materials made charged with materials "
-                "made discharged. The cell is treated as built discharged.",
+                f"made discharged. The cell is treated as built {state}, as most of the "
+                "cathode's capacity is.",
                 LithiumInventoryWarning,
             )
 
@@ -825,8 +828,6 @@ class _Cell(
                 if getattr(assembly, '_capacity_curve', None) is not None else None,
             'assembly_cathode_curve': assembly._cathode_capacity_curve.copy()
                 if getattr(assembly, '_cathode_capacity_curve', None) is not None else None,
-            'assembly_anode_curve': assembly._anode_capacity_curve.copy()
-                if getattr(assembly, '_anode_capacity_curve', None) is not None else None,
             # Cell curves & scalars
             'cell_curve': self._capacity_curve.copy()
                 if getattr(self, '_capacity_curve', None) is not None else None,
@@ -886,8 +887,6 @@ class _Cell(
             assembly._capacity_curve = s['assembly_curve']
         if s['assembly_cathode_curve'] is not None:
             assembly._cathode_capacity_curve = s['assembly_cathode_curve']
-        if s['assembly_anode_curve'] is not None:
-            assembly._anode_capacity_curve = s['assembly_anode_curve']
 
         if s['cell_curve'] is not None:
             self._capacity_curve = s['cell_curve']
@@ -1489,6 +1488,17 @@ class _Cell(
             return None
         return rev / irr * FRACTION_TO_PERCENT
 
+    def _capacity_as_built(self) -> float:
+        """Where the cell stands on its capacity axis (A s) as it is built: at 0, or in
+        one built charged where its cathode is as it was made. That is the end of its
+        curve, or past it when the maximum voltage has been lowered."""
+        assembly = self._reference_electrode_assembly
+        layup = assembly._layup
+        if not layup.built_charged:
+            return 0.0
+        areal = layup._made_areal_charge() + layup._half_cell_offsets[0]
+        return areal * assembly._interfacial_area * self._n_electrode_assembly
+
     @property
     def built_state_of_charge(self) -> float:
         """State of charge the cell is built at, in %.
@@ -1652,15 +1662,23 @@ class _Cell(
 
         Capacity counts up from 0 in each direction, so the discharge is drawn
         back from the top of charge: the measured one, or the model's when the
-        curve has no charge.
+        curve has no charge. A cell built charged discharges first: its discharge is
+        drawn back from where the model starts, and its charge up from where that ends.
         """
         curve = getattr(self, "_experimental_capacity_curve", None)
         if curve is None:
             return None
         charge = curve[:, 2] == 1
-        top = curve[charge, 0].max() if charge.any() else self._irreversible_capacity
+        bottom, top = 0.0, self._irreversible_capacity
+        if self.built_state_of_charge:
+            top = self._capacity_as_built()
+            bottom = self._capacity_loss
+            if not charge.all():
+                bottom = top - curve[~charge, 0].max()
+        elif charge.any():
+            top = curve[charge, 0].max()
         return go.Scatter(
-            x=np.where(charge, curve[:, 0], top - curve[:, 0]) * S_TO_H,
+            x=np.where(charge, bottom + curve[:, 0], top - curve[:, 0]) * S_TO_H,
             y=curve[:, 1],
             mode="markers",
             name="Experimental",

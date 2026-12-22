@@ -149,11 +149,10 @@ class _ElectrodeAssembly(
             _anode_capacity_curve[:, 0] *= self._interfacial_area
             self._anode_capacity_curve = _anode_capacity_curve
 
-        if self._layup.built_charged and self._capacity_curve is not None:
-            # the electrodes of a cell built charged meet at their charged ends
-            for curve in (self._cathode_capacity_curve, self._anode_capacity_curve):
-                if curve is not None:
-                    curve[:, 0] += self._capacity_curve[:, 0].max() - curve[:, 0].max()
+        half_cells = (self._cathode_capacity_curve, self._anode_capacity_curve)
+        for curve, offset in zip(half_cells, self._layup._half_cell_offsets):
+            if curve is not None and offset:  # only in a cell built charged
+                curve[:, 0] += offset * self._interfacial_area
 
         return self._capacity_curve, self._cathode_capacity_curve, self._anode_capacity_curve
     
