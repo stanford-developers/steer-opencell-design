@@ -186,7 +186,7 @@ def _position(cell, percent: float) -> Tuple[float, float, float]:
 
     def potential(curve) -> float:
         branch = curve[curve[:, 2] == direction]
-        branch = branch[np.argsort(branch[:, 0])]
+        branch = branch[np.argsort(branch[:, 0], kind="stable")]  # they start with a step
         return np.interp(capacity, branch[:, 0], branch[:, 1])
 
     # from the electrodes' curves, which are finer than the cell's where they are steep

@@ -495,6 +495,7 @@ class TestInterfaces(unittest.TestCase):
     def test_a_roll_can_lie_anywhere(self):
         """Where its strip faces what does not depend on where the roll is."""
         cell, moved = load("LG M50", "teardowns"), load("LG M50", "teardowns")
+        moved.reference_electrode_assembly._ensure_winding()  # wound, then moved
         moved.reference_electrode_assembly.layup.datum = (2000, 0, 0)
         reports = [c.at_state_of_charge(100).swelling_report for c in (cell, moved)]
         self.assertAlmostEqual(reports[0]["pressure"], reports[1]["pressure"], places=6)
