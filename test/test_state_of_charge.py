@@ -137,6 +137,18 @@ class TestStateOfCharge(unittest.TestCase):
         self.assertAlmostEqual(report["voltage"], cell.maximum_operating_voltage, places=4)
         half = cell.at_state_of_charge(50).swelling_report
         self.assertAlmostEqual(half["capacity"], cell.irreversible_capacity / 2)
+        # its voltage is its electrodes', also at the steep start of the charge, where the
+        # cell's own curve has too few points
+        early = cell.at_state_of_charge(1).swelling_report
+
+        def read(curve):
+            branch = curve[curve[:, 2] == 1]
+            branch = branch[branch[:, 0].argsort()]
+            return np.interp(early["capacity"] * 3600, branch[:, 0], branch[:, 1])
+
+        electrodes_apart = read(cell._cathode_capacity_curve) - read(cell._anode_capacity_curve)
+        self.assertAlmostEqual(early["voltage"], electrodes_apart, places=6)
+        self.assertGreater(abs(read(cell._capacity_curve) - electrodes_apart), 0.01)
 
         for bad in (-1, 100.5):
             with self.assertRaises(ValueError):

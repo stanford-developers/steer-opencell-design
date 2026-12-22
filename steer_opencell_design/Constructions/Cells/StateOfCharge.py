@@ -177,15 +177,23 @@ def _position(cell, percent: float) -> Tuple[float, float, float]:
     that is above where it was built, as when nothing brings the lithium for a first
     discharge, the cell stays where it was built.
     """
-    curve, built = cell._capacity_curve, cell._capacity_as_built()
+    built = cell._capacity_as_built()
     if cell.built_state_of_charge:
-        empty = min(cell._capacity_loss, built)
-        branch, full = curve[curve[:, 2] == -1], built
+        direction, empty, full = -1, min(cell._capacity_loss, built), built
     else:
-        branch, empty, full = curve[curve[:, 2] == 1], built, cell._irreversible_capacity
+        direction, empty, full = 1, built, cell._irreversible_capacity
     capacity = empty + (full - empty) * percent / 100
-    branch = branch[np.argsort(branch[:, 0])]
-    return capacity, capacity - built, np.interp(capacity, branch[:, 0], branch[:, 1])
+
+    def potential(curve) -> float:
+        branch = curve[curve[:, 2] == direction]
+        branch = branch[np.argsort(branch[:, 0])]
+        return np.interp(capacity, branch[:, 0], branch[:, 1])
+
+    # from the electrodes' curves, which are finer than the cell's where they are steep
+    voltage = potential(cell._cathode_capacity_curve)
+    if cell._anode_capacity_curve is not None:  # an anode-free anode stands at 0 V
+        voltage -= potential(cell._anode_capacity_curve)
+    return capacity, capacity - built, voltage
 
 
 # --------------------------------------------------------------------------- #
