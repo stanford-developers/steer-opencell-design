@@ -10,7 +10,7 @@ import steer_opencell_design as ocd
 
 cell = ocd.PouchCell.from_database("VW ID.3", table_name="teardowns")
 layup = cell.reference_electrode_assembly.layup
-layup.cathode.formulation.active_material_1.expansion_coefficient = 2.2   # %
+layup.cathode.formulation.active_material_1.expansion_coefficient = 1.4   # %
 layup.anode.formulation.active_material_1.expansion_coefficient = 13
 
 charged = cell.at_state_of_charge(100)
@@ -57,17 +57,21 @@ material.expansion_coefficient = 13   # graphite: 13 % bigger charged than disch
 ```
 
 It is a percentage of the material's as-made volume, at the end of its longest measured
-curve. It is negative for a material that shrinks on charge (LFP −6.8, sulfur −79), and
+curve. It is negative for a material that shrinks on charge (LFP −6.5, sulfur −79), and
 +100 for a metal foil, which the first discharge uses up. In a blend, the half-cell
 curves decide which material takes the charge. A material without a coefficient keeps
 its size, and a warning names it.
 
 **The coating** keeps its pore volume, so its thickness follows its solids.
 
-!!! note "Layered oxides"
-    The crystals of nickel-rich NMC and NCA shrink on charge, yet their electrodes get
-    slightly *thicker*. Use a coefficient that gives the measured electrode, not the
-    crystal's.
+!!! note "Use what the electrode does, not only the crystal"
+    A graphite coating grows by what its crystals do. Others do not: the crystals of
+    nickel-rich NMC and NCA shrink by about 5 % on charge, yet their coatings end it
+    between 0.4 % thicker and 2.6 % thinner than they started. And a coating with much
+    silicon opens new pores: with 15 % of it, and almost no load, it grew twice as much as
+    its crystals. Where a dilatometer has measured the coating, use the coefficient that
+    gives its result: the change in thickness, over the share of the coating that is active
+    material by volume.
 
 **An anode-free anode** gains the plated metal: 4.85 µm of lithium, or 8.86 µm of
 sodium, on each face per mAh/cm². It is dense, and joins the interlayer if there is one.
@@ -96,8 +100,15 @@ used for calendering:
 $$ \text{strain} = \phi \left(1 - e^{-P / (E \phi)}\right) $$
 
 with porosity $\phi$ and stiffness $E$. Foils and dense layers do not give. The
-stiffnesses are `electrode.coating_stiffness` and `separator.stiffness` (MPa) and
-`current_collector.material.stiffness` (GPa, along the foil).
+stiffnesses can be set, and have these defaults:
+
+| | Default | From |
+|---|---|---|
+| `cathode.coating_stiffness` | 120 MPa | a commercial LCO/NCA cathode, soaked in solvent, on its first loading to 5 MPa |
+| `anode.coating_stiffness` | 70 MPa | the graphite anode of the same study |
+| `separator.stiffness` | 80 MPa | between two studies of soaked polypropylene: about 30, and 210 to 263 |
+| `current_collector.material.stiffness` | 70 GPa | aluminium, along the foil: tensile tests of a battery electrode's |
+| | 110 GPa | copper, along the foil: tensile tests of a battery's; another study measured 50 to 70 |
 
 ## The report
 
@@ -117,10 +128,12 @@ with the gap it starts with:
 
 ## Limits
 
-- Size changes are linear with charge. Graphite grows mostly in the second half of its
-  charge, so values halfway run high.
-- Pressures are good to about a factor of two. Published stiffnesses are few, and most
-  were measured dry.
+- Size changes are linear with charge, so the end of the charge is right and the middle
+  approximate. Graphite grows mostly in the second half of its charge, and NMC and NCA
+  electrodes thicken by 1 to 2 % up to about 4.05 V before they shrink back.
+- Pressures are good to about a factor of two. Published stiffnesses differ by several
+  times, with the electrode, the liquid and above all the loads it has already seen: an
+  electrode that has been pressed ten times is far stiffer.
 - The two outer faces of a stack's outermost anodes are resized like the others, though
   they face no cathode.
 - Swelling that stays after the first cycle, bulging of the can, and pressure applied to
@@ -132,9 +145,14 @@ with the gap it starts with:
 - Swelling of round cells in the can, by CT:
   [Cogswell et al. 2025](https://iopscience.iop.org/article/10.1149/1945-7111/ae24b3),
   [Spielbauer et al. 2023](https://www.mdpi.com/2313-0105/9/1/6)
-- Thickness change of graphite, NMC and NCA electrodes:
-  [Spingler et al. 2021](https://iopscience.iop.org/article/10.1149/1945-7111/abf262)
-- Electrode stiffness over the state of charge:
-  [Batteries 2025, 11, 430](https://www.mdpi.com/2313-0105/11/12/430)
+- Thickness change of coatings:
+  [Spingler et al. 2021](https://doi.org/10.1149/1945-7111/abf262) (NMC, NCA, graphite),
+  [Moyassari et al. 2023](https://doi.org/10.1149/1945-7111/acd2fe) (graphite, silicon-graphite, LNMO)
+- Stiffness of soaked electrodes and separators:
+  [Spingler et al. 2021](https://doi.org/10.1149/1945-7111/ac33e1),
+  [Cannarella et al. 2014](https://doi.org/10.1149/2.0191411jes)
+- Stiffness of foils: [Gupta et al. 2023](https://doi.org/10.3390/batteries9120575)
+  (aluminium), [Tao et al. 2021](https://doi.org/10.1007/s10338-020-00213-9) and
+  [Zhu et al. 2014](https://doi.org/10.1039/c4ra07675c) (copper)
 - The exponential compaction law:
   [Meyer et al. 2017](https://www.sciencedirect.com/science/article/abs/pii/S0924013617302054)

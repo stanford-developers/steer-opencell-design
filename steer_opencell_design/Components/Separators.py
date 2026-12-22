@@ -50,8 +50,9 @@ class Separator(
     # SolidElectrolyteSeparator for one coated onto the cathode)
     _deposition = "freestanding"
 
-    # Through-thickness stiffness (Pa), unless set: polypropylene wet with electrolyte
-    _stiffness = 115e6
+    # Through-thickness stiffness (Pa), unless set: soaked polypropylene, between two
+    # studies that disagree (docs/concepts/state-of-charge.md)
+    _stiffness = 80e6
 
     def __init__(
         self,

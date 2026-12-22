@@ -363,7 +363,7 @@ class TestContainers(unittest.TestCase):
         """It moves smoothly, less than it would unrestrained, and stops at the can."""
         cell = load("LG M50", "teardowns")
         for material in electrodes(cell)[1].formulation.active_materials:
-            material.expansion_coefficient *= 1.5  # so that it meets its can
+            material.expansion_coefficient *= 3  # so that it meets its can
         built = cell.reference_electrode_assembly
         can = cell.encapsulation.canister.inner_radius
         states = [cell.at_state_of_charge(soc) for soc in range(0, 101, 10)]

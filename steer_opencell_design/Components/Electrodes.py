@@ -1805,7 +1805,8 @@ class Anode(_Electrode):
     # An Anode is the one electrode that may be formulation-free
     _allows_anode_free = True
 
-    _coating_stiffness = 165e6  # calendered graphite, over its states of charge
+    # calendered graphite, soaked and pressed for the first time (docs/concepts/state-of-charge.md)
+    _coating_stiffness = 70e6
 
     def __init__(
         self,
@@ -1967,7 +1968,8 @@ class Cathode(_Electrode):
     A class representing a cathode in a battery system, inheriting from the _Electrode base class.
     """
 
-    _coating_stiffness = 230e6  # calendered NMC811, over its states of charge
+    # calendered LCO/NCA, soaked and pressed for the first time (docs/concepts/state-of-charge.md)
+    _coating_stiffness = 120e6
 
     def __init__(
         self,
