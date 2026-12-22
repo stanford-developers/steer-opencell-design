@@ -390,13 +390,17 @@ class _Layup(
             plated = [
                 [capacity, np.median(anode_curve[anode_curve[:, 2] == direction, 1]), direction]
                 for direction in (1, -1)
-                for capacity in (full * (1 + 1e-9), full + end)
+                for capacity in (full * (1 + 1e-9), max(full, anode_made) + end)
             ]
             anode_curve = np.vstack((anode_curve, plated))
+        if self._anode._is_anode_free:  # a bare collector gives back all it was sent
+            anode_curve = np.array([[x, 0.0, side] for side in (1, -1) for x in (0.0, end)])
         # at most to the cathode's end: a foil that small gives nothing at this cutoff
         shift = min(cathode_made - anode_made, end)
         anode_curve = anode_curve + [shift, 0, 0]
         curve = self._compute_areal_full_cell_curve(cathode_curve, anode_curve)[1]
+        # an anode that keeps more than it was sent gives nothing back
+        curve[:, 0] = np.minimum(curve[:, 0], curve[curve[:, 2] == 1, 0].max())
         start = curve[:, 0].min()
         curve[:, 0] -= start
         return curve, anode_curve, start

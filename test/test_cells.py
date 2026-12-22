@@ -5332,6 +5332,75 @@ class TestBuiltCharged(unittest.TestCase):
         restored = type(formulation).deserialize(formulation.serialize())
         self.assertTrue(restored.made_charged)
         self.assertEqual(restored.basis, "volume")
+        # with no share yet, too: raising it later must not have lost the flag
+        self.set_blend(self.layup.cathode, ocd.CathodeMaterial.from_database("Li₂S"), self.sulfur(), 0.0)
+        restored = type(self.cell).deserialize(self.cell.serialize())
+        materials = restored.reference_electrode_assembly.layup.cathode.formulation.active_materials
+        self.assertEqual([m.made_charged for m in materials], [False, True])
+
+    def test_a_cell_an_older_engine_built_is_read_as_it_built_it(self):
+        """It took no notice of the flag, so its cell is an ordinary one, and stays so."""
+        self.layup.cathode.formulation.active_material_1 = ocd.CathodeMaterial.from_database("Li₂S")
+        self.recompute(self.layup.cathode.formulation)
+        self.use_foil(40, made_charged=False)
+        for electrode in (self.layup.cathode, self.layup.anode):
+            electrode.formulation.active_material_1._made_charged = True
+        with patch.object(ocd.CathodeFormulation, "_version_marker", lambda self: {}), \
+                patch.object(ocd.AnodeFormulation, "_version_marker", lambda self: {}):
+            payload = self.cell.serialize()
+        restored = ocd.PouchCell.deserialize(payload)
+        self.assertEqual(restored.built_state_of_charge, 0)
+        capacity = restored.reversible_capacity
+        self.assertEqual(capacity, self.cell.reversible_capacity)
+        assemblies = restored.n_electrode_assembly
+        restored.n_electrode_assembly = assemblies + 1
+        self.assertAlmostEqual(restored.reversible_capacity, capacity * (assemblies + 1) / assemblies)
+
+    def test_a_cell_gives_no_more_than_the_lithium_it_has(self):
+        """At a low cutoff, and with electrodes made only partly charged."""
+        silicon, graphite, li2s = (
+            cls.from_database(name) for cls, name in (
+                (ocd.AnodeMaterial, "Si (Vendor A)"),
+                (ocd.AnodeMaterial, "Synthetic Graphite"),
+                (ocd.CathodeMaterial, "Li₂S"),
+            )
+        )
+        # an anode that keeps more than the sulfur has left to send back
+        self.use_sulfur()
+        silicon.made_charged = True
+        self.set_blend(self.layup.anode, graphite, silicon, 0.01)
+        self.layup.np_ratio_control_mode = "fixed_cathode"
+        self.layup.np_ratio = 1
+        self.recompute(self.layup)
+        capacities = []
+        low, high = self.cell.maximum_operating_voltage_range
+        low = max(low, self.cell.minimum_operating_voltage + 0.05)
+        for share in (1, 0.5, 0.25, 0):
+            self.cell.maximum_operating_voltage = low + share * (high - low)
+            capacities.append((self.cell.irreversible_capacity, self.cell.reversible_capacity))
+        for in_or_out in zip(*capacities):
+            self.assertEqual(list(in_or_out), sorted(in_or_out, reverse=True))
+
+        # a little Li2S is all the lithium there is, and a bare collector keeps none of it
+        self.setUp()
+        self.use_sulfur()
+        self.set_blend(self.layup.cathode, self.sulfur(), li2s, 0.9)
+        self.layup.anode = ocd.Anode(current_collector=deepcopy(self.layup.anode.current_collector))
+        self.recompute(self.layup)
+        self.cell.minimum_operating_voltage = self.cell.minimum_operating_voltage_range[0]
+        self.assertAlmostEqual(self.cell.reversible_capacity, self.cell.irreversible_capacity, places=3)
+
+    def test_a_full_anode_takes_the_whole_charge_at_any_cutoff(self):
+        """What it holds past its own cutoff leaves no less room for plating."""
+        graphite = ocd.AnodeMaterial.from_database("Synthetic Graphite")
+        graphite.made_charged = True
+        formulation = self.layup.anode.formulation
+        formulation.active_material_1 = graphite
+        self.recompute(formulation)
+        capacity = self.cell.irreversible_capacity
+        formulation.voltage_cutoff = 0.05
+        self.recompute(formulation)
+        self.assertAlmostEqual(self.cell.irreversible_capacity, capacity, places=3)
 
     def test_a_measured_curve_starts_with_the_discharge(self):
         self.use_sulfur()

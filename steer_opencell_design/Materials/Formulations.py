@@ -178,8 +178,17 @@ class _ElectrodeFormulation(
     _schema_version = 2
 
     def _version_marker(self) -> dict:
-        version = 2 if True in self._made_states() else int(self._basis == "volume")
+        charged = any(material.made_charged for material in self._active_materials)
+        version = 2 if charged else int(self._basis == "volume")
         return {"__schema_version__": version} if version else {}
+
+    @classmethod
+    def _migrate(cls, data: dict, version: int) -> dict:
+        """An engine older than 1.10.0 took no notice of a material made charged, and
+        what it built with one is read as it built it."""
+        for item in data.get("_active_materials", {}).get("items", ()):
+            item["key"].pop("_made_charged", None)
+        return data
 
     @classmethod
     def _from_dict(cls, data: dict):
