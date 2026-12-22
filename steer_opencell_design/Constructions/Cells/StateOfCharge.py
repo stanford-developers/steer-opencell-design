@@ -417,13 +417,13 @@ def _restrain_flat_roll(roll, room) -> Tuple[float, bool]:
         roll._calculate_roll(_objective_mode=True)
         return roll._thickness - room[0], roll._width - room[1]
 
-    layers = _Layers(roll._layup)
+    layers, built = _Layers(roll._layup), roll._pressed_height
 
     def lacking(pressure: float) -> float:
         """The room (m) the roll lacks at a pressure (negative: has to spare), with its
         slot as high as the can's thickness allows: the higher, the less wide it is."""
         layers.compress(pressure)
-        slot = roll._pressed_height
+        slot = built  # not where the last pressure left it, so that the order is no matter
         for _ in range(20):  # a few do: a slot adds its height to the roll's thickness
             thick, wide = over(slot)
             slot = roll._pressed_height - thick
@@ -431,7 +431,6 @@ def _restrain_flat_roll(roll, room) -> Tuple[float, bool]:
                 break
         return max(wide, CLOSED_SLOT - slot)
 
-    built = roll._pressed_height
     thick, wide = over(built)
     if max(thick, wide) <= FIT_TOLERANCE:
         return 0.0, True

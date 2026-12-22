@@ -501,16 +501,17 @@ class TestContainers(unittest.TestCase):
         self.assertTrue(bare.reference_electrode_assembly.plot_spiral().data)
 
     def test_a_copy_keeps_its_winding(self):
-        """Also where rebuilding its strip rounds the length: every point stays at the
-        angle it was wound to."""
+        """Every point stays at the angle it was wound to, also where rebuilding the strip
+        rounds its length; a strip of another length is wound afresh."""
         cell = load("LFP Flat Wound Prismatic Cell")
-        roll = cell.reference_electrode_assembly
-        roll.layup.length = 3150.0
-        roll.layup.propagate_changes()
-        roll._ensure_winding()
-        charged = cell.at_state_of_charge(60).reference_electrode_assembly
-        self.assertNotEqual(charged._winding.profile.length, roll._winding.profile.length)
-        np.testing.assert_allclose(charged._winding.s, roll._winding.s, rtol=0, atol=1e-9)
+        roll = cell.at_state_of_charge(60).reference_electrode_assembly
+        turns, places, length = roll._held_turns
+        for off, kept in ((0, True), (4e-16, True), (1e-6, False)):
+            roll._held_turns = (turns, places, length + off)
+            roll._calculate_roll(_objective_mode=True)
+            now = roll._winding.s
+            same = len(now) == len(places) and np.allclose(now, places, rtol=0, atol=1e-9)
+            self.assertEqual(same, kept, off)
 
     def test_a_loose_roll_is_drawn_as_large_as_it_was(self):
         """Its anode has turns of its own, which lose more than the others."""
